@@ -8,6 +8,15 @@ pub enum GitMapError {
 
     #[error("Failed to read Git commit graph: {0}")]
     GraphRead(String),
+
+    #[error("Repository session '{0}' not found")]
+    SessionNotFound(String),
+
+    #[error("Commit '{0}' not found")]
+    CommitNotFound(String),
+
+    #[error("Failed to compute diff: {0}")]
+    DiffError(String),
 }
 
 impl Serialize for GitMapError {

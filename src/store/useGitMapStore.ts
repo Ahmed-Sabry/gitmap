@@ -1,0 +1,398 @@
+import { invoke } from "@tauri-apps/api/core";
+import { load } from "@tauri-apps/plugin-store";
+import { create } from "zustand";
+import type {
+  ChangedFile,
+  CommitDetails,
+  DeclutterFilters,
+  FileDiff,
+  GraphPayload,
+  LineageInfo,
+  RecentRepo,
+  RepoSummary,
+  SearchHit,
+  TimeWindow,
+} from "../types/gitmap";
+
+const STORE_FILE = "gitmap-settings.json";
+
+async function readRecentRepos(): Promise<RecentRepo[]> {
+  try {
+    const store = await load(STORE_FILE);
+    const items = await store.get<RecentRepo[]>("recentRepos");
+    return items ?? [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveRecentRepo(repo: RecentRepo): Promise<RecentRepo[]> {
+  try {
+    const store = await load(STORE_FILE);
+    const existing = (await store.get<RecentRepo[]>("recentRepos")) ?? [];
+    const filtered = existing.filter((r) => r.path !== repo.path);
+    const updated = [repo, ...filtered].slice(0, 10);
+    await store.set("recentRepos", updated);
+    await store.save();
+    return updated;
+  } catch {
+    return [repo];
+  }
+}
+
+async function readTrunkPatterns(repoPath: string): Promise<string[] | null> {
+  try {
+    const store = await load(STORE_FILE);
+    const map = (await store.get<Record<string, string[]>>("trunkPatterns")) ?? {};
+    return map[repoPath] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function saveTrunkPatterns(repoPath: string, patterns: string[]): Promise<void> {
+  try {
+    const store = await load(STORE_FILE);
+    const map = (await store.get<Record<string, string[]>>("trunkPatterns")) ?? {};
+    map[repoPath] = patterns;
+    await store.set("trunkPatterns", map);
+    await store.save();
+  } catch {
+    // ignore storage errors in non-tauri test environments
+  }
+}
+
+interface GitMapState {
+  summary: RepoSummary | null;
+  graph: GraphPayload | null;
+  recentRepos: RecentRepo[];
+  selectedCommitSha: string | null;
+  selectedBranchId: string | null;
+  lineage: LineageInfo | null;
+  commitDetails: CommitDetails | null;
+  changedFiles: ChangedFile[];
+  fileDiffs: Record<string, FileDiff>;
+  expandedBranchIds: Record<string, boolean>;
+  timeWindow: TimeWindow;
+  filters: DeclutterFilters;
+  zoomPercent: number;
+  focusCommitSha: string | null;
+  focusBranchId: string | null;
+  fitRequestNonce: number;
+  searchQuery: string;
+  searchHits: SearchHit[];
+  isPaletteOpen: boolean;
+  isTrunkSettingsOpen: boolean;
+  theme: "dark" | "light";
+  loading: boolean;
+  error: string | null;
+
+  loadRecentRepos: () => Promise<void>;
+  openRepository: (path: string) => Promise<void>;
+  refreshCurrentRepo: () => Promise<void>;
+  setTimeWindow: (window: TimeWindow) => Promise<void>;
+  selectCommit: (sha: string | null) => Promise<void>;
+  selectBranch: (branchId: string | null) => Promise<void>;
+  focusOnCommit: (sha: string) => Promise<void>;
+  focusOnBranch: (branchId: string) => void;
+  requestFitGraph: () => void;
+  toggleBranchExpanded: (branchId: string) => void;
+  toggleFilter: (key: keyof DeclutterFilters) => void;
+  setZoomPercent: (pct: number) => void;
+  setSearchQuery: (q: string) => Promise<void>;
+  setPaletteOpen: (open: boolean) => void;
+  setTrunkSettingsOpen: (open: boolean) => void;
+  setTrunkPatterns: (patterns: string[]) => Promise<void>;
+  loadFileDiff: (sha: string, path: string) => Promise<void>;
+  toggleTheme: () => void;
+  clearError: () => void;
+}
+
+export const useGitMapStore = create<GitMapState>((set, get) => ({
+  summary: null,
+  graph: null,
+  recentRepos: [],
+  selectedCommitSha: null,
+  selectedBranchId: null,
+  lineage: null,
+  commitDetails: null,
+  changedFiles: [],
+  fileDiffs: {},
+  expandedBranchIds: {},
+  timeWindow: { kind: "all" },
+  filters: {
+    groupLinear: false,
+    hideSyncMerges: false,
+    hideStale: false,
+  },
+  zoomPercent: 100,
+  focusCommitSha: null,
+  focusBranchId: null,
+  fitRequestNonce: 0,
+  searchQuery: "",
+  searchHits: [],
+  isPaletteOpen: false,
+  isTrunkSettingsOpen: false,
+  theme: "dark",
+  loading: false,
+  error: null,
+
+  loadRecentRepos: async () => {
+    const recents = await readRecentRepos();
+    set({ recentRepos: recents });
+  },
+
+  openRepository: async (path: string) => {
+    set({ loading: true, error: null });
+    try {
+      const savedPatterns = await readTrunkPatterns(path);
+      const summary = await invoke<RepoSummary>("open_repository", {
+        path,
+        trunkPatterns: savedPatterns,
+      });
+      const graph = await invoke<GraphPayload>("get_graph", {
+        repoId: summary.repo_id,
+        window: get().timeWindow,
+      });
+      const recents = await saveRecentRepo({
+        path: summary.repo_path,
+        name: summary.repo_name,
+        lastOpened: Date.now(),
+      });
+
+      const firstCommit = graph.commits[0] ?? null;
+      set({
+        summary,
+        graph,
+        recentRepos: recents,
+        selectedCommitSha: firstCommit?.sha ?? null,
+        selectedBranchId: firstCommit?.owning_branch_id ?? graph.branches[0]?.id ?? null,
+        lineage: null,
+        commitDetails: null,
+        changedFiles: [],
+        fileDiffs: {},
+        loading: false,
+        fitRequestNonce: get().fitRequestNonce + 1,
+      });
+
+      if (firstCommit) {
+        await get().selectCommit(firstCommit.sha);
+      }
+    } catch (err) {
+      set({
+        loading: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  },
+
+  refreshCurrentRepo: async () => {
+    const { summary, timeWindow, selectedCommitSha } = get();
+    if (!summary) return;
+    try {
+      const graph = await invoke<GraphPayload>("get_graph", {
+        repoId: summary.repo_id,
+        window: timeWindow,
+      });
+      set({ graph });
+      if (selectedCommitSha) {
+        await get().selectCommit(selectedCommitSha);
+      }
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  setTimeWindow: async (window: TimeWindow) => {
+    set({ timeWindow: window });
+    const { summary } = get();
+    if (!summary) return;
+    set({ loading: true });
+    try {
+      const graph = await invoke<GraphPayload>("get_graph", {
+        repoId: summary.repo_id,
+        window,
+      });
+      set({
+        graph,
+        loading: false,
+        fitRequestNonce: get().fitRequestNonce + 1,
+      });
+    } catch (err) {
+      set({
+        loading: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  },
+
+  selectCommit: async (sha: string | null) => {
+    if (!sha) {
+      set({
+        selectedCommitSha: null,
+        lineage: null,
+        commitDetails: null,
+        changedFiles: [],
+        fileDiffs: {},
+      });
+      return;
+    }
+    const { summary, graph } = get();
+    const node = graph?.commits.find((c) => c.sha === sha);
+    set({
+      selectedCommitSha: sha,
+      selectedBranchId: node?.owning_branch_id ?? get().selectedBranchId,
+      fileDiffs: {},
+    });
+    if (!summary) return;
+    try {
+      const [lineage, commitDetails, changedFiles] = await Promise.all([
+        invoke<LineageInfo>("get_lineage", { repoId: summary.repo_id, sha }),
+        invoke<CommitDetails>("get_commit_details", {
+          repoId: summary.repo_id,
+          sha,
+        }),
+        invoke<ChangedFile[]>("get_changed_files", {
+          repoId: summary.repo_id,
+          sha,
+        }),
+      ]);
+      // Guard against stale response if user clicked another commit
+      if (get().selectedCommitSha === sha) {
+        set({ lineage, commitDetails, changedFiles });
+      }
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  selectBranch: async (branchId: string | null) => {
+    set({ selectedBranchId: branchId });
+    if (!branchId) return;
+    const branch = get().graph?.branches.find((b) => b.id === branchId);
+    if (branch && branch.commit_shas.length > 0) {
+      const tipSha = branch.commit_shas[branch.commit_shas.length - 1];
+      set({ focusBranchId: branchId });
+      await get().selectCommit(tipSha);
+    }
+  },
+
+  focusOnCommit: async (sha: string) => {
+    set({ focusCommitSha: sha });
+    await get().selectCommit(sha);
+  },
+
+  focusOnBranch: (branchId: string) => {
+    set({ focusBranchId: branchId });
+  },
+
+  requestFitGraph: () => {
+    set({ fitRequestNonce: get().fitRequestNonce + 1 });
+  },
+
+  toggleBranchExpanded: (branchId: string) => {
+    const prev = get().expandedBranchIds;
+    set({
+      expandedBranchIds: {
+        ...prev,
+        [branchId]: !prev[branchId],
+      },
+    });
+  },
+
+  toggleFilter: (key: keyof DeclutterFilters) => {
+    const prev = get().filters;
+    set({
+      filters: {
+        ...prev,
+        [key]: !prev[key],
+      },
+    });
+  },
+
+  setZoomPercent: (pct: number) => {
+    const clamped = Math.max(20, Math.min(250, Math.round(pct)));
+    set({ zoomPercent: clamped });
+  },
+
+  setSearchQuery: async (q: string) => {
+    set({ searchQuery: q });
+    const { summary } = get();
+    if (!summary || !q.trim()) {
+      set({ searchHits: [] });
+      return;
+    }
+    try {
+      const hits = await invoke<SearchHit[]>("search", {
+        repoId: summary.repo_id,
+        query: q,
+        limit: 40,
+      });
+      if (get().searchQuery === q) {
+        set({ searchHits: hits });
+      }
+    } catch {
+      // ignore transient search errors
+    }
+  },
+
+  setPaletteOpen: (open: boolean) => set({ isPaletteOpen: open }),
+  setTrunkSettingsOpen: (open: boolean) => set({ isTrunkSettingsOpen: open }),
+
+  setTrunkPatterns: async (patterns: string[]) => {
+    const { summary, timeWindow } = get();
+    if (!summary) return;
+    set({ loading: true });
+    try {
+      await saveTrunkPatterns(summary.repo_path, patterns);
+      const updatedSummary = await invoke<RepoSummary>("set_trunk_patterns", {
+        repoId: summary.repo_id,
+        patterns,
+      });
+      const graph = await invoke<GraphPayload>("get_graph", {
+        repoId: updatedSummary.repo_id,
+        window: timeWindow,
+      });
+      set({
+        summary: updatedSummary,
+        graph,
+        loading: false,
+        isTrunkSettingsOpen: false,
+        fitRequestNonce: get().fitRequestNonce + 1,
+      });
+    } catch (err) {
+      set({
+        loading: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  },
+
+  loadFileDiff: async (sha: string, path: string) => {
+    const { summary, fileDiffs } = get();
+    if (!summary) return;
+    const key = `${sha}:${path}`;
+    if (fileDiffs[key]) return;
+    try {
+      const diff = await invoke<FileDiff>("get_file_diff", {
+        repoId: summary.repo_id,
+        sha,
+        path,
+      });
+      set({
+        fileDiffs: {
+          ...get().fileDiffs,
+          [key]: diff,
+        },
+      });
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  toggleTheme: () => {
+    set({ theme: get().theme === "dark" ? "light" : "dark" });
+  },
+
+  clearError: () => set({ error: null }),
+}));

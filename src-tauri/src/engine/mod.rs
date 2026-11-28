@@ -1,158 +1,338 @@
-use std::path::Path;
+pub mod classify;
+pub mod diff;
+pub mod layout;
+pub mod lineage;
+pub mod loader;
+pub mod naming;
+pub mod reconstruct;
+pub mod search;
+pub mod trunk;
 
+use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::engine::classify::classify_graph;
+use crate::engine::layout::compute_layout;
+use crate::engine::lineage::compute_lineage;
+use crate::engine::loader::{load_repository, CommitArena};
+use crate::engine::reconstruct::{reconstruct_branches, ReconstructedGraph};
+use crate::engine::search::search_graph;
+use crate::engine::trunk::default_trunk_patterns;
 use crate::error::GitMapError;
-use crate::models::{BranchContainer, BranchStatus, CommitNode, MergeType, RepositoryGraph};
+use crate::models::{
+    BranchContainer, ChangedFile, CommitDetails, CommitNode, FileDiff, GraphPayload, LineageInfo,
+    MergeEdge, MergeType, RepoSummary, SearchHit, TimeWindow,
+};
 
-/// Opens a local Git repository in strictly read-only mode and builds an
-/// initial branch & commit graph.
-///
-/// Full Ghost Branch Reconstruction (first-parent trunk traversal, merge-base
-/// fork detection, and back-merge classification) will be expanded here.
-pub fn parse_repository(path: &str, max_commits: usize) -> Result<RepositoryGraph, GitMapError> {
-    let repo_path = Path::new(path);
-    let repo = gix::open(repo_path)
-        .map_err(|err| GitMapError::RepositoryOpen(path.to_string(), err.to_string()))?;
-
-    let repo_name = repo_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("repository")
-        .to_string();
-
-    let Ok(head_commit) = repo.head_commit() else {
-        return Ok(RepositoryGraph {
-            repo_path: path.to_string(),
-            repo_name,
-            branches: Vec::new(),
-            commits: Vec::new(),
-        });
-    };
-
-    let head_branch_name = repo
-        .head_name()
-        .ok()
-        .flatten()
-        .map(|name| name.shorten().to_string())
-        .unwrap_or_else(|| "HEAD".to_string());
-
-    let trunk_id = format!("branch:{head_branch_name}");
-    let walk = repo
-        .rev_walk([head_commit.id])
-        .all()
-        .map_err(|err| GitMapError::GraphRead(err.to_string()))?;
-
-    let mut commits = Vec::new();
-    let mut commit_shas = Vec::new();
-
-    for (index, info_res) in walk.take(max_commits).enumerate() {
-        let info = info_res.map_err(|err| GitMapError::GraphRead(err.to_string()))?;
-        let commit = info
-            .object()
-            .map_err(|err| GitMapError::GraphRead(err.to_string()))?;
-
-        let sha = commit.id.to_string();
-        let short_sha = sha.chars().take(7).collect();
-        let author = commit
-            .author()
-            .map(|sig| sig.name.to_string())
-            .unwrap_or_else(|_| "Unknown".to_string());
-        let timestamp = commit.time().map(|t| t.seconds).unwrap_or(0);
-        let summary = commit
-            .message()
-            .map(|msg| msg.title.to_string())
-            .unwrap_or_default();
-        let parent_shas: Vec<String> = commit.parent_ids().map(|id| id.to_string()).collect();
-
-        let merge_type = if parent_shas.len() > 1 {
-            MergeType::ForwardMerge
-        } else {
-            MergeType::None
-        };
-
-        commit_shas.push(sha.clone());
-        commits.push(CommitNode {
-            sha,
-            short_sha,
-            author,
-            timestamp,
-            summary,
-            parent_shas,
-            owning_branch_id: trunk_id.clone(),
-            index_in_branch: index,
-            merge_type,
-        });
-    }
-
-    let tip_commit_sha = commit_shas.first().cloned().unwrap_or_default();
-    let branches = if commit_shas.is_empty() {
-        Vec::new()
-    } else {
-        vec![BranchContainer {
-            id: trunk_id,
-            display_name: head_branch_name,
-            status: BranchStatus::Trunk,
-            parent_branch_id: None,
-            fork_commit_sha: None,
-            tip_commit_sha,
-            direct_merge_commit_sha: None,
-            target_branch_id: None,
-            commit_shas,
-            swimlane_row: 0,
-        }]
-    };
-
-    Ok(RepositoryGraph {
-        repo_path: path.to_string(),
-        repo_name,
-        branches,
-        commits,
-    })
+pub struct RepoEngine {
+    pub repo_id: String,
+    pub arena: CommitArena,
+    pub trunk_patterns: Vec<String>,
+    pub reconstructed: ReconstructedGraph,
+    pub commit_merge_types: Vec<MergeType>,
 }
 
-/// Extracts a human-readable branch name from standard Git / GitHub / GitLab
-/// merge commit headlines.
-pub fn recover_branch_name_from_merge_message(summary: &str) -> Option<String> {
-    let trimmed = summary.trim();
+fn current_unix_ts() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
 
-    if let Some(rest) = trimmed.strip_prefix("Merge pull request #") {
-        let mut parts = rest.splitn(2, " from ");
-        let pr_num = parts.next()?.trim();
-        let branch_part = parts.next()?.trim();
-        let branch_name = branch_part
-            .split_once('/')
-            .map(|(_, b)| b)
-            .unwrap_or(branch_part);
-        return Some(format!("{branch_name} (#{pr_num})"));
+impl RepoEngine {
+    pub fn open(
+        repo_id: String,
+        path: &str,
+        trunk_patterns: Option<Vec<String>>,
+        max_commits: Option<usize>,
+    ) -> Result<Self, GitMapError> {
+        let arena = load_repository(path, max_commits)?;
+        let patterns = trunk_patterns.unwrap_or_else(default_trunk_patterns);
+        let mut reconstructed = reconstruct_branches(&arena, &patterns);
+        let now_ts = arena
+            .commits
+            .iter()
+            .map(|c| c.committer_time)
+            .max()
+            .unwrap_or_else(current_unix_ts);
+        let commit_merge_types = classify_graph(&arena, &mut reconstructed, now_ts);
+
+        Ok(Self {
+            repo_id,
+            arena,
+            trunk_patterns: patterns,
+            reconstructed,
+            commit_merge_types,
+        })
     }
 
-    if let Some(rest) = trimmed.strip_prefix("Merge branch '") {
-        if let Some((branch_name, _)) = rest.split_once('\'') {
-            return Some(branch_name.to_string());
+    pub fn set_trunk_patterns(&mut self, patterns: Vec<String>) {
+        self.trunk_patterns = patterns;
+        self.reconstructed = reconstruct_branches(&self.arena, &self.trunk_patterns);
+        let now_ts = self
+            .arena
+            .commits
+            .iter()
+            .map(|c| c.committer_time)
+            .max()
+            .unwrap_or_else(current_unix_ts);
+        self.commit_merge_types = classify_graph(&self.arena, &mut self.reconstructed, now_ts);
+    }
+
+    pub fn reload(&mut self, max_commits: Option<usize>) -> Result<(), GitMapError> {
+        let path = self.arena.repo_path.clone();
+        let arena = load_repository(&path, max_commits)?;
+        let mut reconstructed = reconstruct_branches(&arena, &self.trunk_patterns);
+        let now_ts = arena
+            .commits
+            .iter()
+            .map(|c| c.committer_time)
+            .max()
+            .unwrap_or_else(current_unix_ts);
+        let commit_merge_types = classify_graph(&arena, &mut reconstructed, now_ts);
+        self.arena = arena;
+        self.reconstructed = reconstructed;
+        self.commit_merge_types = commit_merge_types;
+        Ok(())
+    }
+
+    pub fn summary(&self) -> RepoSummary {
+        RepoSummary {
+            repo_id: self.repo_id.clone(),
+            repo_path: self.arena.repo_path.clone(),
+            repo_name: self.arena.repo_name.clone(),
+            head_branch: self.arena.refs.head_branch.clone(),
+            total_commits: self.arena.commits.len(),
+            trunk_patterns: self.trunk_patterns.clone(),
+            branches_count: self.reconstructed.containers.len(),
         }
     }
 
-    None
-}
+    pub fn build_graph_payload(&self, window: &TimeWindow) -> GraphPayload {
+        let n = self.arena.commits.len();
+        let max_repo_ts = self
+            .arena
+            .commits
+            .iter()
+            .map(|c| c.committer_time)
+            .max()
+            .unwrap_or(0);
+        let min_repo_ts = self
+            .arena
+            .commits
+            .iter()
+            .map(|c| c.committer_time)
+            .min()
+            .unwrap_or(0);
 
-#[cfg(test)]
-mod tests {
-    use super::recover_branch_name_from_merge_message;
+        let (from_ts, to_ts) = match window {
+            TimeWindow::Days30 => (max_repo_ts - 30 * 86_400, i64::MAX),
+            TimeWindow::Months3 => (max_repo_ts - 90 * 86_400, i64::MAX),
+            TimeWindow::Year1 => (max_repo_ts - 365 * 86_400, i64::MAX),
+            TimeWindow::All => (i64::MIN, i64::MAX),
+            TimeWindow::Custom { from, to } => (*from, *to),
+        };
 
-    #[test]
-    fn recovers_standard_git_merge_branch() {
-        assert_eq!(
-            recover_branch_name_from_merge_message("Merge branch 'feature/checkout' into develop"),
-            Some("feature/checkout".to_string())
-        );
+        let mut visible = vec![false; n];
+        for (idx, c) in self.arena.commits.iter().enumerate() {
+            if c.committer_time >= from_ts && c.committer_time <= to_ts {
+                visible[idx] = true;
+            }
+        }
+
+        // If a container has at least one visible commit, also keep its fork commit visible
+        // if it's not too far? Keeping fork commits only if in window keeps layout compact;
+        // if a fork commit is outside the window, the frontend draws a stub fork curve.
+        let layout = compute_layout(&self.arena, &self.reconstructed, &visible);
+
+        // Build per-container merge edges
+        let mut container_edges: HashMap<usize, Vec<MergeEdge>> = HashMap::new();
+        let mut all_edges: Vec<MergeEdge> = Vec::new();
+        for edge in &self.reconstructed.edges {
+            if !visible[edge.source_tip_idx as usize] || !visible[edge.merge_commit_idx as usize] {
+                continue;
+            }
+            let me = MergeEdge {
+                id: edge.id.clone(),
+                from_branch_id: self.reconstructed.containers[edge.from_container].id.clone(),
+                to_branch_id: self.reconstructed.containers[edge.to_container].id.clone(),
+                source_tip_sha: self.arena.commits[edge.source_tip_idx as usize].sha.clone(),
+                merge_commit_sha: self.arena.commits[edge.merge_commit_idx as usize].sha.clone(),
+                merge_type: edge.merge_type,
+                is_inferred: edge.is_inferred,
+            };
+            container_edges
+                .entry(edge.from_container)
+                .or_default()
+                .push(me.clone());
+            all_edges.push(me);
+        }
+
+        let mut branches = Vec::new();
+        for (c_idx, c) in self.reconstructed.containers.iter().enumerate() {
+            let vis_commits: Vec<u32> = c
+                .commit_indices
+                .iter()
+                .copied()
+                .filter(|&idx| visible[idx as usize])
+                .collect();
+            if vis_commits.is_empty() {
+                continue;
+            }
+            let first_ts = self.arena.commits[vis_commits[0] as usize].committer_time;
+            let last_ts = self.arena.commits[*vis_commits.last().unwrap() as usize].committer_time;
+            branches.push(BranchContainer {
+                id: c.id.clone(),
+                display_name: c.display_name.clone(),
+                kind: c.kind,
+                status: c.status,
+                name_source: c.name_source,
+                refs: c.refs.clone(),
+                pr_number: c.pr_number,
+                parent_branch_id: c
+                    .parent_container
+                    .map(|p| self.reconstructed.containers[p].id.clone()),
+                fork_commit_sha: c
+                    .fork_commit_idx
+                    .map(|f| self.arena.commits[f as usize].sha.clone()),
+                tip_commit_sha: self.arena.commits[c.tip_commit_idx as usize].sha.clone(),
+                direct_merge_commit_sha: c
+                    .direct_merge_commit_idx
+                    .map(|m| self.arena.commits[m as usize].sha.clone()),
+                target_branch_id: c
+                    .target_container
+                    .map(|t| self.reconstructed.containers[t].id.clone()),
+                commit_shas: vis_commits
+                    .iter()
+                    .map(|&idx| self.arena.commits[idx as usize].sha.clone())
+                    .collect(),
+                merge_edges: container_edges.remove(&c_idx).unwrap_or_default(),
+                swimlane_row: layout.container_row[c_idx],
+                start_col: layout.container_start_col[c_idx],
+                end_col: layout.container_end_col[c_idx],
+                first_ts,
+                last_ts,
+            });
+        }
+
+        let mut commits = Vec::new();
+        for (idx, raw) in self.arena.commits.iter().enumerate() {
+            if !visible[idx] {
+                continue;
+            }
+            let owner_idx = self.reconstructed.commit_owner[idx].unwrap_or(0);
+            let owning_branch_id = self
+                .reconstructed
+                .containers
+                .get(owner_idx)
+                .map(|c| c.id.clone())
+                .unwrap_or_else(|| "detached".to_string());
+            let pr_number = if self.commit_merge_types[idx] == MergeType::SquashInferred {
+                crate::engine::naming::detect_squash_pr(
+                    &raw.summary,
+                    raw.full_message.as_deref(),
+                )
+                .filter(|&p| p > 0)
+            } else {
+                None
+            };
+            commits.push(CommitNode {
+                sha: raw.sha.clone(),
+                short_sha: raw.short_sha.clone(),
+                author: raw.author.clone(),
+                author_initials: raw.author_initials.clone(),
+                timestamp: raw.committer_time,
+                committer_timestamp: raw.committer_time,
+                summary: raw.summary.clone(),
+                parent_shas: raw
+                    .parents
+                    .iter()
+                    .map(|&p| self.arena.commits[p as usize].sha.clone())
+                    .collect(),
+                owning_branch_id,
+                index_in_branch: self.reconstructed.commit_pos_in_branch[idx],
+                merge_type: self.commit_merge_types[idx],
+                column: layout.commit_col[idx],
+                swimlane_row: layout.commit_row[idx],
+                is_merge: raw.parents.len() > 1,
+                rebased_hint: (raw.author_time - raw.committer_time).abs() > 60,
+                tags: self
+                    .arena
+                    .refs
+                    .commit_tags
+                    .get(&(idx as u32))
+                    .cloned()
+                    .unwrap_or_default(),
+                refs: self
+                    .arena
+                    .refs
+                    .commit_refs
+                    .get(&(idx as u32))
+                    .cloned()
+                    .unwrap_or_default(),
+                pr_number,
+            });
+        }
+
+        let window_commits = commits.len();
+
+        GraphPayload {
+            repo_id: self.repo_id.clone(),
+            repo_path: self.arena.repo_path.clone(),
+            repo_name: self.arena.repo_name.clone(),
+            branches,
+            commits,
+            edges: all_edges,
+            total_commits: n,
+            window_commits,
+            min_ts: min_repo_ts,
+            max_ts: max_repo_ts,
+            max_col: layout.max_col,
+            max_row: layout.max_row,
+        }
     }
 
-    #[test]
-    fn recovers_github_pr_merge_branch() {
-        assert_eq!(
-            recover_branch_name_from_merge_message(
-                "Merge pull request #412 from org/fix/token-refresh"
-            ),
-            Some("fix/token-refresh (#412)".to_string())
-        );
+    pub fn get_lineage(&self, sha: &str) -> Result<LineageInfo, GitMapError> {
+        let idx = self
+            .arena
+            .sha_to_idx
+            .get(sha)
+            .copied()
+            .ok_or_else(|| GitMapError::CommitNotFound(sha.to_string()))?;
+        Ok(compute_lineage(&self.arena, &self.reconstructed, idx))
+    }
+
+    pub fn get_commit_details(&self, sha: &str) -> Result<CommitDetails, GitMapError> {
+        let idx = self
+            .arena
+            .sha_to_idx
+            .get(sha)
+            .copied()
+            .ok_or_else(|| GitMapError::CommitNotFound(sha.to_string()))?;
+        diff::get_commit_details(&self.arena, idx)
+    }
+
+    pub fn get_changed_files(&self, sha: &str) -> Result<Vec<ChangedFile>, GitMapError> {
+        let idx = self
+            .arena
+            .sha_to_idx
+            .get(sha)
+            .copied()
+            .ok_or_else(|| GitMapError::CommitNotFound(sha.to_string()))?;
+        diff::get_changed_files(&self.arena, idx)
+    }
+
+    pub fn get_file_diff(&self, sha: &str, path: &str) -> Result<FileDiff, GitMapError> {
+        let idx = self
+            .arena
+            .sha_to_idx
+            .get(sha)
+            .copied()
+            .ok_or_else(|| GitMapError::CommitNotFound(sha.to_string()))?;
+        diff::get_file_diff(&self.arena, idx, path)
+    }
+
+    pub fn search(&self, query: &str, limit: usize) -> Vec<SearchHit> {
+        search_graph(&self.arena, &self.reconstructed, query, limit)
     }
 }

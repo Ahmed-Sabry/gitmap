@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vitest";
+import { buildSceneGeometry, getLodLevel } from "../layoutGeometry";
+import {
+  fitRectInViewport,
+  screenToWorld,
+  worldToScreen,
+  zoomAtPoint,
+} from "../viewport";
+import type { GraphPayload } from "../../types/gitmap";
+
+describe("viewport math", () => {
+  it("round-trips world and screen coordinates", () => {
+    const vp = { panX: 120, panY: -40, zoom: 1.5 };
+    const screen = worldToScreen(vp, 200, 100);
+    const world = screenToWorld(vp, screen.x, screen.y);
+    expect(world.x).toBeCloseTo(200);
+    expect(world.y).toBeCloseTo(100);
+  });
+
+  it("zoomAtPoint keeps cursor world point stationary", () => {
+    const vp = { panX: 50, panY: 50, zoom: 1 };
+    const before = screenToWorld(vp, 300, 200);
+    const next = zoomAtPoint(vp, 300, 200, 1.8);
+    const after = screenToWorld(next, 300, 200);
+    expect(after.x).toBeCloseTo(before.x);
+    expect(after.y).toBeCloseTo(before.y);
+  });
+
+  it("fitRectInViewport centers and scales rectangle", () => {
+    const vp = fitRectInViewport({ x: 0, y: 0, width: 1000, height: 500 }, 1200, 800, 50);
+    expect(vp.zoom).toBeGreaterThan(0.2);
+    expect(vp.zoom).toBeLessThanOrEqual(1.35);
+  });
+});
+
+describe("layoutGeometry", () => {
+  it("computes LOD levels", () => {
+    expect(getLodLevel(0.3)).toBe("macro");
+    expect(getLodLevel(0.6)).toBe("mid");
+    expect(getLodLevel(1.0)).toBe("micro");
+  });
+
+  it("collapses linear intermediate commits when groupLinear is enabled", () => {
+    const graph: GraphPayload = {
+      repo_id: "r1",
+      repo_path: "/tmp/r1",
+      repo_name: "r1",
+      total_commits: 5,
+      window_commits: 5,
+      min_ts: 0,
+      max_ts: 100,
+      max_col: 4,
+      max_row: 0,
+      edges: [],
+      branches: [
+        {
+          id: "ghost:1",
+          display_name: "feature/x",
+          kind: "Ghost",
+          status: "MergedAndDeleted",
+          name_source: "MergeMessage",
+          refs: [],
+          pr_number: null,
+          parent_branch_id: null,
+          fork_commit_sha: null,
+          tip_commit_sha: "c5",
+          direct_merge_commit_sha: null,
+          target_branch_id: null,
+          commit_shas: ["c1", "c2", "c3", "c4", "c5"],
+          merge_edges: [],
+          swimlane_row: 0,
+          start_col: 0,
+          end_col: 4,
+          first_ts: 0,
+          last_ts: 100,
+        },
+      ],
+      commits: ["c1", "c2", "c3", "c4", "c5"].map((sha, i) => ({
+        sha,
+        short_sha: sha,
+        author: "Dev",
+        author_initials: "DE",
+        timestamp: i * 10,
+        committer_timestamp: i * 10,
+        summary: `commit ${i}`,
+        parent_shas: [],
+        owning_branch_id: "ghost:1",
+        index_in_branch: i,
+        merge_type: "None",
+        column: i,
+        swimlane_row: 0,
+        is_merge: false,
+        rebased_hint: false,
+        tags: [],
+        refs: [],
+        pr_number: null,
+      })),
+    };
+
+    const scene = buildSceneGeometry(
+      graph,
+      { groupLinear: true, hideSyncMerges: false, hideStale: false },
+      "c3",
+      {},
+    );
+    // Keeps c1 (first), c3 (selected), c5 (tip) -> 2 collapsed (c2, c4)
+    expect(scene.commits.map((c) => c.commit.sha)).toEqual(["c1", "c3", "c5"]);
+    expect(scene.branches[0].collapsedCount).toBe(2);
+  });
+});
