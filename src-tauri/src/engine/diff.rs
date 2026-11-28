@@ -78,7 +78,11 @@ fn read_blob_bytes(repo: &gix::Repository, id: gix::ObjectId) -> Option<Vec<u8>>
 }
 
 fn count_line_diff(old_bytes: &[u8], new_bytes: &[u8]) -> (usize, usize) {
-    if is_binary(old_bytes) || is_binary(new_bytes) {
+    if is_binary(old_bytes)
+        || is_binary(new_bytes)
+        || old_bytes.len() > MAX_BLOB_BYTES
+        || new_bytes.len() > MAX_BLOB_BYTES
+    {
         return (0, 0);
     }
     let old_str = String::from_utf8_lossy(old_bytes);
@@ -259,15 +263,32 @@ pub fn get_file_diff(
     let mut found = false;
 
     for change in changes {
-        let loc = match &change {
-            ChangeDetached::Addition { location, .. }
-            | ChangeDetached::Deletion { location, .. }
-            | ChangeDetached::Modification { location, .. }
-            | ChangeDetached::Rewrite { location, .. } => {
-                String::from_utf8_lossy(location).to_string()
+        let (loc, is_tree) = match &change {
+            ChangeDetached::Addition {
+                location,
+                entry_mode,
+                ..
             }
+            | ChangeDetached::Deletion {
+                location,
+                entry_mode,
+                ..
+            }
+            | ChangeDetached::Modification {
+                location,
+                entry_mode,
+                ..
+            }
+            | ChangeDetached::Rewrite {
+                location,
+                entry_mode,
+                ..
+            } => (
+                String::from_utf8_lossy(location).to_string(),
+                entry_mode.is_tree(),
+            ),
         };
-        if loc != target_path {
+        if is_tree || loc != target_path {
             continue;
         }
         found = true;
@@ -348,31 +369,46 @@ pub fn get_file_diff(
         let a_start = after.start as usize;
         let a_end = after.end as usize;
 
-        let ctx_start_old = b_start.saturating_sub(context);
-        let ctx_end_old = (b_end + context).min(old_lines.len());
-        let ctx_start_new = a_start.saturating_sub(context);
-        let ctx_end_new = (a_end + context).min(new_lines.len());
+        let leading = (b_start - b_start.saturating_sub(context))
+            .min(a_start - a_start.saturating_sub(context));
+        let trailing = ((b_end + context).min(old_lines.len()) - b_end)
+            .min((a_end + context).min(new_lines.len()) - a_end);
+
+        let ctx_start_old = b_start - leading;
+        let ctx_end_old = b_end + trailing;
+        let ctx_start_new = a_start - leading;
+        let ctx_end_new = a_end + trailing;
 
         lines.push(DiffLine {
             kind: DiffLineKind::HunkHeader,
             content: format!(
                 "@@ -{},{} +{},{} @@",
-                ctx_start_old + 1,
+                if ctx_end_old == ctx_start_old {
+                    ctx_start_old
+                } else {
+                    ctx_start_old + 1
+                },
                 ctx_end_old - ctx_start_old,
-                ctx_start_new + 1,
+                if ctx_end_new == ctx_start_new {
+                    ctx_start_new
+                } else {
+                    ctx_start_new + 1
+                },
                 ctx_end_new - ctx_start_new
             ),
             old_line: None,
             new_line: None,
         });
 
-        for i in ctx_start_old..b_start {
-            if let Some(&l) = old_lines.get(i) {
+        for offset in 0..leading {
+            let old_i = ctx_start_old + offset;
+            let new_i = ctx_start_new + offset;
+            if let Some(&l) = old_lines.get(old_i) {
                 lines.push(DiffLine {
                     kind: DiffLineKind::Context,
                     content: l.to_string(),
-                    old_line: Some((i + 1) as u32),
-                    new_line: Some((ctx_start_new + (i - ctx_start_old) + 1) as u32),
+                    old_line: Some((old_i + 1) as u32),
+                    new_line: Some((new_i + 1) as u32),
                 });
             }
         }
@@ -396,14 +432,15 @@ pub fn get_file_diff(
                 });
             }
         }
-        for offset in 0..(ctx_end_old - b_end) {
-            let i = b_end + offset;
-            if let Some(&l) = old_lines.get(i) {
+        for offset in 0..trailing {
+            let old_i = b_end + offset;
+            let new_i = a_end + offset;
+            if let Some(&l) = old_lines.get(old_i) {
                 lines.push(DiffLine {
                     kind: DiffLineKind::Context,
                     content: l.to_string(),
-                    old_line: Some((i + 1) as u32),
-                    new_line: Some((a_end + offset + 1) as u32),
+                    old_line: Some((old_i + 1) as u32),
+                    new_line: Some((new_i + 1) as u32),
                 });
             }
         }

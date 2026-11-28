@@ -101,7 +101,12 @@ pub fn compute_lineage(
     let direct_edge = graph
         .edges
         .iter()
-        .find(|e| e.from_container == c_idx && e.merge_type == MergeType::ForwardMerge);
+        .filter(|e| {
+            e.from_container == c_idx
+                && e.merge_type == MergeType::ForwardMerge
+                && is_ancestor(arena, commit_idx, e.merge_commit_idx)
+        })
+        .min_by_key(|e| arena.commits[e.merge_commit_idx as usize].committer_time);
 
     let direct_target = if let Some(edge) = direct_edge {
         highlight_edge_ids.push(edge.id.clone());
@@ -116,7 +121,9 @@ pub fn compute_lineage(
             merge_timestamp: mc.committer_time,
             merger: mc.committer_name.clone(),
         })
-    } else if let Some(m_idx) = container.direct_merge_commit_idx {
+    } else if let Some(m_idx) = container.direct_merge_commit_idx
+        && is_ancestor(arena, commit_idx, m_idx)
+    {
         let target_c_idx = container.target_container.unwrap_or(c_idx);
         push_sha(m_idx);
         push_branch(target_c_idx);

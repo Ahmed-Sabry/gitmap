@@ -52,6 +52,28 @@ pub fn classify_graph(arena: &CommitArena, graph: &mut ReconstructedGraph, now_t
         }
     }
 
+    // Recompute direct_merge_commit_idx & target_container using ONLY ForwardMerge edges,
+    // so SyncBackMerge edges never mark an unmerged parent branch as merged.
+    for c in &mut graph.containers {
+        if c.kind != BranchKind::Trunk {
+            c.direct_merge_commit_idx = None;
+            c.target_container = None;
+        }
+    }
+    for edge in &graph.edges {
+        if edge.merge_type == MergeType::ForwardMerge
+            && !edge.is_inferred
+            && graph.containers[edge.from_container].kind != BranchKind::Trunk
+            && graph.containers[edge.from_container]
+                .direct_merge_commit_idx
+                .is_none()
+        {
+            graph.containers[edge.from_container].direct_merge_commit_idx =
+                Some(edge.merge_commit_idx);
+            graph.containers[edge.from_container].target_container = Some(edge.to_container);
+        }
+    }
+
     // 2. Detect SquashInferred commits on Trunk / Live branches
     let mut squash_candidates: Vec<(u32, usize, u64)> = Vec::new();
     for (idx, commit) in arena.commits.iter().enumerate() {
@@ -73,16 +95,26 @@ pub fn classify_graph(arena: &CommitArena, graph: &mut ReconstructedGraph, now_t
 
     // 3. Optional inferred dotted link from unmerged Live branch to SquashInferred commit
     for (squash_idx, to_c, pr) in squash_candidates {
-        let pr_str = format!("{pr}");
+        let pr_tag = format!("#{pr}");
+        let pr_num = format!("{pr}");
+        let summary_lower = arena.commits[squash_idx as usize].summary.to_lowercase();
         for (from_c, c) in graph.containers.iter().enumerate() {
+            let short_name = c
+                .display_name
+                .split_once('/')
+                .map(|(_, rest)| rest)
+                .unwrap_or(&c.display_name);
+            let name_matches_pr = c.display_name.contains(&pr_tag)
+                || c.display_name
+                    .split(|ch: char| !ch.is_ascii_alphanumeric())
+                    .any(|tok| tok == pr_num);
+            let summary_matches_name = summary_lower.contains(&c.display_name.to_lowercase())
+                || (!short_name.is_empty() && summary_lower.contains(&short_name.to_lowercase()));
+
             if c.kind == BranchKind::Live
                 && from_c != to_c
                 && c.direct_merge_commit_idx.is_none()
-                && (c.display_name.contains(&pr_str)
-                    || arena.commits[squash_idx as usize]
-                        .summary
-                        .to_lowercase()
-                        .contains(&c.display_name.to_lowercase()))
+                && (name_matches_pr || summary_matches_name)
             {
                 graph.edges.push(InternalEdge {
                     id: format!("squash:{squash_idx}:{from_c}"),

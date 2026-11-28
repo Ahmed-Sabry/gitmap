@@ -11,11 +11,32 @@ pub fn default_trunk_patterns() -> Vec<String> {
 }
 
 pub fn glob_match(pattern: &str, text: &str) -> bool {
-    if let Some((prefix, suffix)) = pattern.split_once('*') {
-        text.starts_with(prefix) && text.ends_with(suffix) && text.len() >= prefix.len() + suffix.len()
-    } else {
-        pattern == text
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star_pi, mut match_ti) = (None, 0usize);
+
+    while ti < t.len() {
+        if pi < p.len() && p[pi] == t[ti] {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_pi = Some(pi);
+            match_ti = ti;
+            pi += 1;
+        } else if let Some(sp) = star_pi {
+            pi = sp + 1;
+            match_ti += 1;
+            ti = match_ti;
+        } else {
+            return false;
+        }
     }
+
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
 }
 
 fn strip_remote_prefix(name: &str) -> &str {
@@ -26,37 +47,46 @@ fn strip_remote_prefix(name: &str) -> &str {
 pub fn select_trunks(arena: &CommitArena, patterns: &[String]) -> Vec<(String, u32, Vec<String>)> {
     let mut selected: Vec<(usize, String, u32, Vec<String>)> = Vec::new();
     let mut used_tips: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    let mut matched_short_names: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     // First pass: local branches matched by pattern priority
     for (prio, pat) in patterns.iter().enumerate() {
         for (name, idx) in &arena.refs.local_branches {
-            if glob_match(pat, name) && !used_tips.contains(idx) {
-                used_tips.insert(*idx);
-                selected.push((prio, name.clone(), *idx, vec![name.clone()]));
-            } else if glob_match(pat, name) {
-                // Attach ref to existing trunk with same tip
-                if let Some(existing) = selected.iter_mut().find(|s| s.2 == *idx) {
+            if glob_match(pat, name) {
+                matched_short_names.insert(name.clone());
+                if !used_tips.contains(idx) {
+                    used_tips.insert(*idx);
+                    selected.push((prio, name.clone(), *idx, vec![name.clone()]));
+                } else if let Some(existing) = selected.iter_mut().find(|s| s.2 == *idx)
+                    && !existing.3.contains(name)
+                {
                     existing.3.push(name.clone());
                 }
             }
         }
     }
 
-    // Second pass: remote branches if no local branch matched that name
+    // Second pass: remote branches if no local/remote branch already matched that short name
     for (prio, pat) in patterns.iter().enumerate() {
         for (name, idx) in &arena.refs.remote_branches {
             let short = strip_remote_prefix(name);
             if glob_match(pat, short) {
-                let already_has_short = selected.iter().any(|s| s.1 == short);
-                if already_has_short {
-                    if let Some(existing) = selected.iter_mut().find(|s| s.2 == *idx) {
+                if matched_short_names.contains(short) {
+                    if let Some(existing) = selected.iter_mut().find(|s| s.2 == *idx)
+                        && !existing.3.contains(name)
+                    {
                         existing.3.push(name.clone());
                     }
                     continue;
                 }
+                matched_short_names.insert(short.to_string());
                 if !used_tips.contains(idx) {
                     used_tips.insert(*idx);
                     selected.push((prio, name.clone(), *idx, vec![name.clone()]));
+                } else if let Some(existing) = selected.iter_mut().find(|s| s.2 == *idx)
+                    && !existing.3.contains(name)
+                {
+                    existing.3.push(name.clone());
                 }
             }
         }
@@ -88,4 +118,18 @@ pub fn select_trunks(arena: &CommitArena, patterns: &[String]) -> Vec<(String, u
         .into_iter()
         .map(|(_, name, idx, refs)| (name, idx, refs))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glob_match_supports_multiple_wildcards() {
+        assert!(glob_match("release/*", "release/v1"));
+        assert!(glob_match("release/*/*", "release/2026/v1"));
+        assert!(glob_match("*/main/*", "origin/main/hotfix"));
+        assert!(!glob_match("release/*/*", "release/v1"));
+        assert!(!glob_match("main", "main-dev"));
+    }
 }

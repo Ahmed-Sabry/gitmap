@@ -61,9 +61,11 @@ pub fn search_graph(
 
     // 3. Commits (SHA, summary, author)
     let lower_q = trimmed.to_lowercase();
+    let is_sha_prefix =
+        lower_q.len() >= 4 && lower_q.bytes().all(|b| b.is_ascii_hexdigit());
     for (idx, commit) in arena.commits.iter().enumerate() {
         // Exact SHA prefix match gets top priority
-        if commit.sha.starts_with(&lower_q) {
+        if is_sha_prefix && commit.sha.starts_with(&lower_q) {
             let branch_id = graph.commit_owner[idx].map(|c| graph.containers[c].id.clone());
             hits.push(SearchHit {
                 kind: SearchHitKind::Commit,

@@ -155,10 +155,16 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
 
     // 3. Ghost branch reconstruction worklist
     let mut worklist: VecDeque<usize> = (0..containers.len()).collect();
+    let mut in_worklist: Vec<bool> = vec![true; containers.len()];
+    let mut processed_up_to: Vec<usize> = vec![0; containers.len()];
     let mut ghost_seq = 0usize;
 
     while let Some(c_idx) = worklist.pop_front() {
-        let commits_snapshot = containers[c_idx].commit_indices.clone();
+        in_worklist[c_idx] = false;
+        let start = processed_up_to[c_idx];
+        let commits_snapshot: Vec<u32> = containers[c_idx].commit_indices[start..].to_vec();
+        processed_up_to[c_idx] = containers[c_idx].commit_indices.len();
+
         for m_idx in commits_snapshot {
             let parents = &arena.commits[m_idx as usize].parents;
             if parents.len() < 2 {
@@ -222,6 +228,10 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
                         merge_type: MergeType::ForwardMerge,
                         is_inferred: false,
                     });
+                    if !in_worklist[f_owner] {
+                        worklist.push_back(f_owner);
+                        in_worklist[f_owner] = true;
+                    }
                     continue;
                 }
 
@@ -257,6 +267,8 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
                     is_inferred: false,
                 });
                 worklist.push_back(g_idx);
+                in_worklist.push(true);
+                processed_up_to.push(0);
             }
         }
     }
