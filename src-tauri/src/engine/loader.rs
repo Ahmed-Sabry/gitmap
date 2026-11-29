@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 use gix::ObjectId;
+use rayon::prelude::*;
 use smallvec::SmallVec;
 
 use crate::error::GitMapError;
@@ -146,6 +147,15 @@ pub fn read_ref_snapshot(repo: &gix::Repository) -> RefSnapshot {
     snapshot
 }
 
+/// Object cache for the history walk. Without a commit-graph file the walk decompresses every
+/// commit to read its parents and time; caching them lets it reuse those reads. Sized to hold a
+/// ~100k-commit history (git/git: 86k commits, 63 MB of commit data) and freed after loading.
+const WALK_OBJECT_CACHE_BYTES: usize = 128 << 20;
+
+/// Smallest batch of commits a decoding thread takes, so each worker reuses its repository
+/// handle across many commits.
+const DECODE_BATCH: usize = 256;
+
 pub fn open_repo(path: &str) -> Result<gix::Repository, GitMapError> {
     gix::open(Path::new(path))
         .map_err(|err| GitMapError::RepositoryOpen(path.to_string(), err.to_string()))
@@ -177,25 +187,41 @@ pub fn load_from_repo(
     let mut raw_parents: Vec<SmallVec<[ObjectId; 2]>> = Vec::new();
 
     if !tips.is_empty() {
+        let mut walk_repo = repo.clone();
+        walk_repo.object_cache_size(WALK_OBJECT_CACHE_BYTES);
         // Newest-first so that `max_commits` keeps the most recent history rather than an
         // arbitrary breadth-first slice of it.
-        let walk = repo
+        let walk = walk_repo
             .rev_walk(tips)
             .sorting(gix::revision::walk::Sorting::ByCommitTime(
                 gix::traverse::commit::simple::CommitTimeOrder::NewestFirst,
             ))
             .all()
             .map_err(|err| GitMapError::GraphRead(err.to_string()))?;
+        let ids = walk
+            .take(max_commits.unwrap_or(usize::MAX))
+            .map(|info| info.map(|info| info.id))
+            .collect::<Result<Vec<ObjectId>, _>>()
+            .map_err(|err| GitMapError::GraphRead(err.to_string()))?;
+        drop(walk_repo);
 
-        for info_res in walk.take(max_commits.unwrap_or(usize::MAX)) {
-            let info = info_res.map_err(|err| GitMapError::GraphRead(err.to_string()))?;
-            let commit = info
-                .object()
-                .map_err(|err| GitMapError::GraphRead(err.to_string()))?;
-            let (raw, parents) = decode_commit(&commit);
-            commits.push(raw);
-            raw_parents.push(parents);
-        }
+        // Reading authors and messages is most of the remaining cost (all of it when a
+        // commit-graph made the walk cheap), so decode in parallel. `gix::Repository` is not
+        // `Sync`: each worker gets its own handle. Order is preserved.
+        let shared = repo.clone().into_sync();
+        let decoded = ids
+            .par_iter()
+            .with_min_len(DECODE_BATCH)
+            .map_init(
+                || shared.to_thread_local(),
+                |repo, id| {
+                    repo.find_commit(*id)
+                        .map(|commit| decode_commit(&commit))
+                        .map_err(|err| GitMapError::GraphRead(err.to_string()))
+                },
+            )
+            .collect::<Result<Vec<_>, GitMapError>>()?;
+        (commits, raw_parents) = decoded.into_iter().unzip();
     }
 
     Ok(build_arena(
