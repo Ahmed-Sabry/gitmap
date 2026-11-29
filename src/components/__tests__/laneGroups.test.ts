@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BranchContainer } from "../../types/gitmap";
-import { groupLanesByName } from "../laneGroups";
+import { groupLanesByName, pageWithSelection } from "../laneGroups";
 
 function lane(
   id: string,
@@ -44,5 +44,17 @@ describe("groupLanesByName", () => {
       ["feature/x", ["b"]],
       ["Unnamed branches", ["c", "e"]],
     ]);
+  });
+});
+
+describe("pageWithSelection", () => {
+  it("returns everything when under the limit", () => {
+    expect(pageWithSelection([1, 2, 3], 5, () => false)).toEqual({ shown: [1, 2, 3], hidden: 0 });
+  });
+
+  it("caps at the limit but keeps a selected item from past it", () => {
+    const items = Array.from({ length: 10 }, (_, i) => i);
+    expect(pageWithSelection(items, 3, (i) => i === 8)).toEqual({ shown: [0, 1, 2, 8], hidden: 6 });
+    expect(pageWithSelection(items, 3, (i) => i === 1)).toEqual({ shown: [0, 1, 2], hidden: 7 });
   });
 });

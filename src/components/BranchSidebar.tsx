@@ -2,7 +2,12 @@ import { ChevronRight, GitBranch } from "lucide-react";
 import { useState } from "react";
 import { useGitMapStore } from "../store/useGitMapStore";
 import type { BranchContainer } from "../types/gitmap";
-import { groupLanesByName } from "./laneGroups";
+import {
+  groupLanesByName,
+  pageWithSelection,
+  SIDEBAR_PAGE,
+  SIDEBAR_PAGE_STEP,
+} from "./laneGroups";
 
 export function BranchSidebar() {
   const graph = useGitMapStore((s) => s.graph);
@@ -10,6 +15,24 @@ export function BranchSidebar() {
   const selectBranch = useGitMapStore((s) => s.selectBranch);
   const filters = useGitMapStore((s) => s.filters);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  // Rows shown per list (a section or an expanded group), keyed like `expanded`.
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const limitOf = (key: string) => limits[key] ?? SIDEBAR_PAGE;
+  const showMore = (key: string) =>
+    setLimits((prev) => ({ ...prev, [key]: (prev[key] ?? SIDEBAR_PAGE) + SIDEBAR_PAGE_STEP }));
+
+  const renderShowMore = (key: string, hidden: number, indent: boolean) =>
+    hidden > 0 && (
+      <button
+        type="button"
+        onClick={() => showMore(key)}
+        className={`w-full rounded-md py-1.5 pr-2 text-left text-[11px] text-slate-500 transition hover:bg-slate-800/70 hover:text-slate-300 ${
+          indent ? "pl-6" : "pl-2"
+        }`}
+      >
+        Show {Math.min(hidden, SIDEBAR_PAGE_STEP)} more of {hidden}
+      </button>
+    );
 
   const branches = (graph?.branches ?? []).filter(
     (b) => !(filters.hideStale && b.status === "Stale"),
@@ -56,6 +79,9 @@ export function BranchSidebar() {
 
   const renderGroup = (title: string, items: BranchContainer[], dotColor: string) => {
     if (items.length === 0) return null;
+    const page = pageWithSelection(groupLanesByName(items), limitOf(title), (group) =>
+      group.lanes.some((b) => b.id === selectedBranchId),
+    );
     return (
       <div className="mb-4">
         <div className="mb-1.5 flex items-center justify-between px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
@@ -63,7 +89,7 @@ export function BranchSidebar() {
           <span>{items.length}</span>
         </div>
         <div className="space-y-0.5">
-          {groupLanesByName(items).map((group) => {
+          {page.shown.map((group) => {
             if (group.lanes.length === 1) return renderLane(group.lanes[0], dotColor, false);
             const key = `${title}/${group.key}`;
             const hasSelected = group.lanes.some((b) => b.id === selectedBranchId);
@@ -87,14 +113,24 @@ export function BranchSidebar() {
                     ×{group.lanes.length}
                   </span>
                 </button>
-                {isOpen && (
-                  <div className="space-y-0.5">
-                    {group.lanes.map((b) => renderLane(b, dotColor, true))}
-                  </div>
-                )}
+                {isOpen &&
+                  (() => {
+                    const lanes = pageWithSelection(
+                      group.lanes,
+                      limitOf(key),
+                      (b) => b.id === selectedBranchId,
+                    );
+                    return (
+                      <div className="space-y-0.5">
+                        {lanes.shown.map((b) => renderLane(b, dotColor, true))}
+                        {renderShowMore(key, lanes.hidden, true)}
+                      </div>
+                    );
+                  })()}
               </div>
             );
           })}
+          {renderShowMore(title, page.hidden, false)}
         </div>
       </div>
     );

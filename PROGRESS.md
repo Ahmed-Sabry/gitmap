@@ -9,6 +9,8 @@ Tracks Phase 1 (MVP) implementation status against [git_branch_lineage_visualize
 - **Branch Reconstruction & Naming (`engine/trunk.rs`, `engine/reconstruct.rs`, `engine/naming.rs`):** Configurable trunk spine anchoring (`main`, `master`, `develop`, `trunk`, `release/*`), live branch grouping, deleted Ghost Branch reconstruction (including sub-branches and multi-merge continuations), and name recovery for standard Git, GitHub PR, GitLab MR, Bitbucket, Azure DevOps, and SHA fallbacks.
 - **Classification & Layout (`engine/classify.rs`, `engine/layout.rs`):** Classifies `ForwardMerge`, `SyncBackMerge`, and `SquashInferred` commits, flags rebase hints, and computes compact topological `(column, swimlane_row)` coordinates with non-overlapping row packing.
 - **Lineage, Search & Diffs (`engine/lineage.rs`, `engine/search.rs`, `engine/diff.rs`):** 3-step Lineage Spotlight (`taken_from`, `created_in`, `merged_into` + binary-searched downstream reach and tags), fuzzy search (`nucleo-matcher`), changed-file stats, and line-level unified diffs (2,000-line cap + binary detection).
+- **Fast loading (`engine/loader.rs`):** the history walk runs with a temporary object cache and commit bodies are decoded in parallel (`rayon`, one `gix` handle per worker); the sidebar pages long lane lists (200 rows, "Show more"). `examples/bench_load.rs` times each stage (`cargo run --release --example bench_load -- <repo>`).
+- **Measured performance (11-core M-series Mac, time to first canvas frame):** cs249r_book (9k commits) ~0.25–0.5 s; git/git (86k commits, full history) ~1.1–1.8 s with a commit-graph file and ~2.3–2.9 s without one on a heavily loaded machine (open alone: 0.65 s without a commit-graph when the machine is idle). The PRD's 10k < 1 s target is met; 100k < 3 s is met with headroom only when idle.
 - **Sessions, IPC & Live Watcher (`commands.rs`, `watcher.rs`, `lib.rs`):** Async Tauri commands backed by `SessionManager` and a debounced `.git` watcher (`notify-debouncer-full`) emitting `repo-changed`.
 
 ### Frontend UI & 2D Canvas (`src/`)
@@ -24,12 +26,13 @@ Tracks Phase 1 (MVP) implementation status against [git_branch_lineage_visualize
 
 ### Testing & Benchmarks
 - `insta` snapshot tests covering all 11 fixture scenarios from the implementation plan (e.g., octopus merges, criss-cross merges, wrong-direction P1/P2 swapped merges, shallow/bare/detached/worktree repos).
-- `criterion` benchmarks and measured 10k / 100k-commit performance runs (`git/git`, `rust-lang/rust`).
+- `criterion` regression benchmarks in CI, and a measured run beyond 100k commits (e.g. `rust-lang/rust`).
 - `eslint` / `prettier` configuration.
 
 ### Performance & IPC Optimizations
-- Columnar binary `tauri::ipc::Response` for `get_graph` on large repositories.
-- `load-progress` events and `rayon` parallel commit decoding in `loader.rs`, plus explicit 200k+ commit windowing prompt.
+- Windowed initial render for very large repositories (PRD §10 says "initial windowed render"; the app currently opens on "All").
+- `load-progress` events and an explicit 200k+ commit windowing prompt.
+- Columnar binary `tauri::ipc::Response` for `get_graph`: not needed yet. On git/git the JSON path (build + serialize ~0.1 s, transfer + `JSON.parse` ~0.1–0.2 s) is a small share of the total; revisit above 200k commits.
 - Incremental arena appends in `watcher.rs` instead of a full reload when refs do move.
 - `spatialIndex.ts` grid for O(1) canvas hit-testing, 150 ms animated spotlight dimming, and click-and-drag panning on the minimap.
 
