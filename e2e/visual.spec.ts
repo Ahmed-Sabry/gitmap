@@ -31,6 +31,11 @@ for (const theme of ["dark", "light"] as const) {
       await expect(app.canvas).toHaveScreenshot(`map-100-${theme}.png`);
     });
 
+    test("merges into a branch from its parent and from a sibling", async ({ app }) => {
+      await app.open(FIXTURES.mergeDown);
+      await expect(app.canvas).toHaveScreenshot(`map-merge-down-${theme}.png`);
+    });
+
     test("zoomed far out", async ({ app, page }) => {
       await app.open(FIXTURES.manyBranches);
       for (let i = 0; i < 6; i++) await page.getByRole("button", { name: "Zoom out" }).click();

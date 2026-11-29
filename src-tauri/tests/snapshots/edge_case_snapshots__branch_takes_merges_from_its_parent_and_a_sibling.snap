@@ -1,0 +1,39 @@
+---
+source: tests/edge_case_snapshots.rs
+expression: "summarize(&engine, &[\"x1\", \"y1\", \"m3\"])"
+---
+14 commits, 3 lanes
+
+lanes:
+  main [Trunk/Trunk, named by Ref] refs=["main"]
+    commits: "m0", "m1", "m2", "m3", "m4"
+  x [Live/Active, named by Ref] refs=["x"]
+    commits: "x1", "x2", "x3", "Merge branch 'main' into x", "x4", "Merge branch 'y' into x", "x5"
+    forks from: main at "m1"
+  y [Live/Merged, named by Ref] refs=["y"]
+    commits: "y1", "y2"
+    forks from: main at "m2"
+    merged into: x via "Merge branch 'y' into x"
+
+edges:
+  main -> x SyncBackMerge via "Merge branch 'main' into x"
+  y -> x ForwardMerge via "Merge branch 'y' into x"
+
+merge commits:
+  "Merge branch 'y' into x" ForwardMerge parents: "x4", "y2"
+  "Merge branch 'main' into x" SyncBackMerge parents: "x3", "m3"
+
+lineage of "x1":
+  taken from: main at "m1"
+  created in: x (Live/Active, commit 1 of 7)
+  merged into: - (is_merged: false)
+
+lineage of "y1":
+  taken from: main at "m2"
+  created in: y (Live/Merged, commit 1 of 2)
+  merged into: x via "Merge branch 'y' into x"
+
+lineage of "m3":
+  taken from: -
+  created in: main (Trunk/Trunk, commit 4 of 5)
+  merged into: - (is_merged: false)

@@ -25,6 +25,72 @@ function turnout(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: numb
   ctx.stroke();
 }
 
+/** How far from a merge commit's centre its incoming link stops, clear of the station ring. */
+const MERGE_TIP_GAP = 9.5;
+const ARROW_LENGTH = 9;
+const ARROW_HALF_WIDTH = 4;
+
+/** Control points and end of a merge link from (x1, y1) to the commit at (x2, y2). */
+export function mergeLinkPath(x1: number, y1: number, x2: number, y2: number) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  // Leave the source lane at once: the source is often not its lane's last commit, and a link
+  // running along the track would seem to start at a later one.
+  const c1x = x1 + Math.min(Math.max(28, Math.abs(dx) * 0.45), 70);
+  const c1y = y1 + Math.sign(dy) * Math.min(Math.abs(dy) * 0.2, 18);
+  // Arrive from the source lane's side, so the arrowhead shows where the merge came from.
+  const c2x = x2 - Math.min(Math.abs(dx) * 0.3, 46);
+  const c2y = y2 - Math.sign(dy) * Math.min(Math.abs(dy) * 0.55, 52);
+  const len = Math.hypot(x2 - c2x, y2 - c2y) || 1;
+  const ux = (x2 - c2x) / len;
+  const uy = (y2 - c2y) / len;
+  return {
+    c1x,
+    c1y,
+    c2x,
+    c2y,
+    /** The arrowhead's point. */
+    tipX: x2 - ux * MERGE_TIP_GAP,
+    tipY: y2 - uy * MERGE_TIP_GAP,
+    /** Unit direction of travel at the arrowhead. */
+    ux,
+    uy,
+  };
+}
+
+/**
+ * Merge link: runs from the source commit into the merge commit, arriving at an angle and
+ * ending in an arrowhead that points at it.
+ */
+function mergeLink(
+  ctx: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  dash: number[],
+) {
+  const p = mergeLinkPath(x1, y1, x2, y2);
+  const baseX = p.tipX - p.ux * ARROW_LENGTH;
+  const baseY = p.tipY - p.uy * ARROW_LENGTH;
+
+  ctx.setLineDash(dash);
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  // The line stops inside the head so its round cap never pokes out of the point.
+  ctx.bezierCurveTo(p.c1x, p.c1y, p.c2x, p.c2y, baseX + p.ux * 2, baseY + p.uy * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.beginPath();
+  ctx.moveTo(p.tipX, p.tipY);
+  ctx.lineTo(baseX - p.uy * ARROW_HALF_WIDTH, baseY + p.ux * ARROW_HALF_WIDTH);
+  ctx.lineTo(baseX + p.uy * ARROW_HALF_WIDTH, baseY - p.ux * ARROW_HALF_WIDTH);
+  ctx.closePath();
+  ctx.fillStyle = ctx.strokeStyle;
+  ctx.fill();
+}
+
 function junction(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, fill: string) {
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -32,22 +98,27 @@ function junction(ctx: CanvasRenderingContext2D, x: number, y: number, r: number
   ctx.fill();
 }
 
+/**
+ * A merge between two branches is a solid arrow in the source lane's colour, whichever way it
+ * goes: a branch delivered into its target, or a parent merged down into a branch. Only a pull
+ * of a branch's own remote work is drawn quietly (dashed), and an inferred squash dotted.
+ */
 function edgeStyle(lc: LayerContext, edge: MergeEdge): { color: string; dash: number[] } {
   const { theme, scene, px } = lc;
-  if (edge.merge_type === "SyncBackMerge") {
-    return { color: theme.signals.stale, dash: [5 * px, 4 * px] };
+  const from = scene.branchById.get(edge.from_branch_id);
+  if (edge.merge_type === "SyncBackMerge" && from?.branch.status === "Pulled") {
+    return { color: theme.signals.pulled, dash: [5 * px, 4 * px] };
   }
   if (edge.is_inferred || edge.merge_type === "SquashInferred") {
     return { color: theme.signals.squash, dash: [0.5 * px, 4 * px] };
   }
-  const from = scene.branchById.get(edge.from_branch_id);
   return {
     color: from ? laneSignal(theme, from.branch.status) : theme.signals.merged,
     dash: [],
   };
 }
 
-/** Fork turnouts (parent commit → child corridor) and merge turnouts (tip → merge commit). */
+/** Fork turnouts (parent commit → child corridor) and merge links (source commit → merge commit). */
 export function drawConnectors(lc: LayerContext) {
   const { ctx, theme, view, scene, spotlight, px } = lc;
   const junctionFill = theme.background;
@@ -93,9 +164,7 @@ export function drawConnectors(lc: LayerContext) {
     ctx.strokeStyle = withAlpha(color, dash.length ? 0.85 : 0.75 + 0.25 * emphasis);
     ctx.lineWidth = 1.75 + emphasis;
     ctx.lineCap = "round";
-    ctx.setLineDash(dash);
-    turnout(ctx, src.x, src.y, dst.x, dst.y);
-    ctx.setLineDash([]);
+    mergeLink(ctx, src.x, src.y, dst.x, dst.y, dash);
     junction(ctx, dst.x, dst.y, JUNCTION_R + px, color);
     junction(ctx, dst.x, dst.y, JUNCTION_R - 1.25, junctionFill);
     ctx.restore();

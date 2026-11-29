@@ -96,8 +96,8 @@ To label reconstructed branches automatically, a parser extracts metadata from m
 * **FR-2.1 (Horizontal Branch Containers):** Render each branch as a rounded horizontal lane/container holding sequential commit nodes ordered left-to-right.
 * **FR-2.2 (Distinct Connector Semantics):**
   * **Fork Curve:** Clean solid curve emerging from the exact base commit (`B`) into the start of the child branch container.
-  * **Merge Arrow:** Solid directional curve from the child branch tip (`P2`) into the merge commit (`M`) on the target branch.
-  * **Sync / Back-Merge Line:** Subtle dashed connector when a trunk branch updates a feature branch, preventing visual clutter.
+  * **Merge Arrow:** Solid directional curve from the merged commit (`P2`) into the merge commit (`M`), ending in an arrowhead at `M`, in the source branch's colour.
+  * **Sync / Back-Merge Arrow:** A parent or trunk merged down into a branch is drawn the same way, as an arrow from the parent's commit into the branch's merge commit, so the direction of every merge can be read. Only a same-branch pull (`<branch> (pulled)`) uses a subtle dashed connector.
 * **FR-2.3 (Semantic Zooming & Navigation):**
   * *Macro Zoom (Bird's-Eye View):* Collapses individual commit labels so users see high-level branch boxes, branch names, commit counts, and merge topology across months of work.
   * *Micro Zoom (Detail View):* Smoothly reveals individual commit nodes, short SHAs, author avatars/initials, dates, and commit summaries inside each container.

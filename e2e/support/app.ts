@@ -17,6 +17,7 @@ export const FIXTURES = {
   showcase: "/fixtures/showcase",
   manyBranches: "/fixtures/many-branches",
   live: "/fixtures/live",
+  mergeDown: "/fixtures/merge-down",
 } as const;
 
 type ProbeData = Omit<CanvasProbe, "commitPoint" | "commitShas" | "commits" | "laneIds" | "lanePoint" | "pillPoint" | "emptyPoint" | "laneLabels">;
