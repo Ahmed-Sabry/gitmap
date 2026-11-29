@@ -264,7 +264,9 @@ fn sync_back_merge_from_live_parent_does_not_mark_parent_merged() {
     repo.checkout("feature/parent");
     let _p3 = repo.commit_file("p.txt", "p3\n", "parent work 3");
 
-    let engine = RepoEngine::open("test".into(), &repo.path_str(), None, None).unwrap();
+    // Pin "now" to the fixture clock so the branch counts as recent.
+    let engine =
+        RepoEngine::open_at("test".into(), &repo.path_str(), None, None, Some(repo.tick())).unwrap();
     let payload = engine.build_graph_payload(&TimeWindow::All);
 
     let parent_branch = payload
@@ -562,4 +564,31 @@ fn downstream_reach_via_fork_base_points_at_fork_commit() {
         .find(|r| r.branch_name == "develop")
         .expect("develop contains the base commit");
     assert_eq!(reach.via_merge_sha, base);
+}
+
+#[test]
+fn staleness_is_measured_against_the_reference_time() {
+    let mut repo = FixtureRepo::new();
+    repo.commit_file("a.txt", "1\n", "init");
+    repo.branch("feature/old");
+    repo.commit_file("o.txt", "1\n", "old work");
+    repo.checkout("main");
+    // main keeps moving for only a day; the repo itself is not "fresh"
+    repo.tick_advance(86_400);
+    repo.commit_file("a.txt", "2\n", "main work");
+
+    let status_at = |now: Option<i64>| {
+        let engine = RepoEngine::open_at("test".into(), &repo.path_str(), None, None, now).unwrap();
+        engine
+            .build_graph_payload(&TimeWindow::All)
+            .branches
+            .into_iter()
+            .find(|b| b.display_name == "feature/old")
+            .unwrap()
+            .status
+    };
+    assert_eq!(status_at(Some(repo.tick())), BranchStatus::Active);
+    assert_eq!(status_at(Some(repo.tick() + 120 * 86_400)), BranchStatus::Stale);
+    // Fixture commits are from 2023, so against the wall clock the branch is stale
+    assert_eq!(status_at(None), BranchStatus::Stale);
 }

@@ -29,6 +29,8 @@ pub struct RepoEngine {
     pub arena: CommitArena,
     pub trunk_patterns: Vec<String>,
     pub max_commits: Option<usize>,
+    /// Fixed "now" used for staleness instead of the wall clock (tests, reproducible runs).
+    pub reference_ts: Option<i64>,
     pub reconstructed: ReconstructedGraph,
     pub commit_merge_types: Vec<MergeType>,
 }
@@ -40,16 +42,14 @@ fn current_unix_ts() -> i64 {
         .unwrap_or(0)
 }
 
-/// Reconstructs branches and classifies merges. Staleness is measured against the newest
-/// commit in the repository (not wall-clock time) so results are deterministic.
-fn analyze(arena: &CommitArena, patterns: &[String]) -> (ReconstructedGraph, Vec<MergeType>) {
+/// Reconstructs branches and classifies merges. A branch is stale when its tip is older than
+/// the threshold relative to `now_ts` (the wall clock unless a reference time is pinned).
+fn analyze(
+    arena: &CommitArena,
+    patterns: &[String],
+    now_ts: i64,
+) -> (ReconstructedGraph, Vec<MergeType>) {
     let mut reconstructed = reconstruct_branches(arena, patterns);
-    let now_ts = arena
-        .commits
-        .iter()
-        .map(|c| c.committer_time)
-        .max()
-        .unwrap_or_else(current_unix_ts);
     let commit_merge_types = classify_graph(arena, &mut reconstructed, now_ts);
     (reconstructed, commit_merge_types)
 }
@@ -61,23 +61,41 @@ impl RepoEngine {
         trunk_patterns: Option<Vec<String>>,
         max_commits: Option<usize>,
     ) -> Result<Self, GitMapError> {
+        Self::open_at(repo_id, path, trunk_patterns, max_commits, None)
+    }
+
+    /// Like [`RepoEngine::open`], but measures staleness against `reference_ts` when given.
+    pub fn open_at(
+        repo_id: String,
+        path: &str,
+        trunk_patterns: Option<Vec<String>>,
+        max_commits: Option<usize>,
+        reference_ts: Option<i64>,
+    ) -> Result<Self, GitMapError> {
         let arena = load_repository(path, max_commits)?;
         let patterns = trunk_patterns.unwrap_or_else(default_trunk_patterns);
-        let (reconstructed, commit_merge_types) = analyze(&arena, &patterns);
+        let now_ts = reference_ts.unwrap_or_else(current_unix_ts);
+        let (reconstructed, commit_merge_types) = analyze(&arena, &patterns, now_ts);
 
         Ok(Self {
             repo_id,
             arena,
             trunk_patterns: patterns,
             max_commits,
+            reference_ts,
             reconstructed,
             commit_merge_types,
         })
     }
 
+    fn now_ts(&self) -> i64 {
+        self.reference_ts.unwrap_or_else(current_unix_ts)
+    }
+
     pub fn set_trunk_patterns(&mut self, patterns: Vec<String>) {
         self.trunk_patterns = patterns;
-        let (reconstructed, commit_merge_types) = analyze(&self.arena, &self.trunk_patterns);
+        let (reconstructed, commit_merge_types) =
+            analyze(&self.arena, &self.trunk_patterns, self.now_ts());
         self.reconstructed = reconstructed;
         self.commit_merge_types = commit_merge_types;
     }
@@ -91,11 +109,12 @@ impl RepoEngine {
     /// Loads a fresh engine for the same repository and settings without touching `self`, so
     /// callers can do the expensive work outside any lock and swap the result in afterwards.
     pub fn reopen(&self) -> Result<Self, GitMapError> {
-        Self::open(
+        Self::open_at(
             self.repo_id.clone(),
             &self.arena.repo_path,
             Some(self.trunk_patterns.clone()),
             self.max_commits,
+            self.reference_ts,
         )
     }
 
