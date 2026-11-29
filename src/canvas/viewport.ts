@@ -111,3 +111,28 @@ export function rectsIntersect(a: WorldRect, b: WorldRect): boolean {
     a.y + a.height >= b.y
   );
 }
+
+/**
+ * Pans as little as possible so a world point sits at least `margin` px inside a view of the
+ * given size; returns `vp` itself when it already does. Used to keep the selected commit on
+ * screen while a side panel slides in and narrows the map.
+ */
+export function keepPointInView(
+  vp: ViewportState,
+  wx: number,
+  wy: number,
+  viewWidth: number,
+  viewHeight: number,
+  margin: number,
+): ViewportState {
+  const { x, y } = worldToScreen(vp, wx, wy);
+  const nudge = (s: number, extent: number) => {
+    const m = Math.min(margin, extent / 2);
+    if (s > extent - m) return extent - m - s;
+    if (s < m) return m - s;
+    return 0;
+  };
+  const dx = nudge(x, viewWidth);
+  const dy = nudge(y, viewHeight);
+  return dx === 0 && dy === 0 ? vp : { ...vp, panX: vp.panX + dx, panY: vp.panY + dy };
+}

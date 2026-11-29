@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildSceneGeometry, getLodLevel } from "../layoutGeometry";
 import {
   fitRectInViewport,
+  keepPointInView,
   screenToWorld,
   worldToScreen,
   zoomAtPoint,
@@ -116,5 +117,31 @@ describe("layoutGeometry", () => {
     // Keeps c1 (first), c3 (selected), c5 (tip) -> 2 collapsed (c2, c4)
     expect(scene.commits.map((c) => c.commit.sha)).toEqual(["c1", "c3", "c5"]);
     expect(scene.branches[0].collapsedCount).toBe(2);
+  });
+});
+
+describe("keepPointInView", () => {
+  const vp = { panX: 0, panY: 0, zoom: 2 };
+
+  it("leaves a point that is already inside the margin alone", () => {
+    expect(keepPointInView(vp, 100, 100, 800, 600, 50)).toBe(vp);
+  });
+
+  it("pans the minimum needed when the view narrows past the point", () => {
+    // World x 350 sits at screen x 700; the view shrinks to 600 wide.
+    const next = keepPointInView(vp, 350, 100, 600, 600, 50);
+    expect(worldToScreen(next, 350, 100).x).toBe(550);
+    expect(next.panY).toBe(0);
+    expect(next.zoom).toBe(2);
+  });
+
+  it("pulls a point back in from the top-left edge too", () => {
+    const next = keepPointInView({ panX: -100, panY: -100, zoom: 1 }, 60, 60, 800, 600, 50);
+    expect(worldToScreen(next, 60, 60)).toEqual({ x: 50, y: 50 });
+  });
+
+  it("centres the point when the view is smaller than twice the margin", () => {
+    const next = keepPointInView(vp, 500, 10, 60, 600, 50);
+    expect(worldToScreen(next, 500, 10).x).toBe(30);
   });
 });

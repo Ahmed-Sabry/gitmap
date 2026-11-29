@@ -13,8 +13,10 @@ import {
   centerOnWorldPoint,
   fitRectInViewport,
   getVisibleWorldRect,
+  keepPointInView,
   screenToWorld,
   type ViewportState,
+  worldToScreen,
   zoomAtPoint,
 } from "../canvas/viewport";
 import { useGitMapStore } from "../store/useGitMapStore";
@@ -108,6 +110,25 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     ro.observe(el);
     return () => ro.disconnect();
   }, [graph]);
+
+  // The branch index and the lineage spotlight slide in from either side and narrow the map.
+  // Keep the selected commit on screen while they do, provided it was on screen before.
+  const selectedPointRef = useRef<{ x: number; y: number } | null>(null);
+  selectedPointRef.current = selectedCommitSha
+    ? (scene.commitBySha.get(selectedCommitSha) ?? null)
+    : null;
+  const prevSizeRef = useRef(size);
+  useEffect(() => {
+    const prev = prevSizeRef.current;
+    prevSizeRef.current = size;
+    const p = selectedPointRef.current;
+    if (!p || (prev.width === size.width && prev.height === size.height)) return;
+    setVp((cur) => {
+      const s = worldToScreen(cur, p.x, p.y);
+      const wasVisible = s.x >= 0 && s.x <= prev.width && s.y >= 0 && s.y <= prev.height;
+      return wasVisible ? keepPointInView(cur, p.x, p.y, size.width, size.height, 56) : cur;
+    });
+  }, [size]);
 
   // Sync toolbar zoomPercent changes into viewport
   useEffect(() => {
