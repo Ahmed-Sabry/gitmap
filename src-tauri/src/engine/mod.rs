@@ -15,7 +15,9 @@ use crate::engine::classify::classify_graph;
 use crate::engine::layout::compute_layout;
 use crate::engine::lineage::compute_lineage;
 use crate::engine::loader::{load_from_repo, open_repo, read_ref_snapshot, CommitArena};
-use crate::engine::reconstruct::{reconstruct_branches, ReconstructedGraph};
+use crate::engine::reconstruct::{
+    reconstruct_branches, spine_branch, spine_parent, ReconstructedGraph,
+};
 use crate::engine::search::search_graph;
 use crate::engine::trunk::default_trunk_patterns;
 use crate::error::GitMapError;
@@ -176,7 +178,7 @@ impl RepoEngine {
             .get(sha)
             .copied()
             .ok_or_else(|| GitMapError::CommitNotFound(sha.to_string()))?;
-        diff::get_changed_files(&self.repo.to_thread_local(), &self.arena, idx)
+        diff::get_changed_files(&self.repo.to_thread_local(), &self.arena, idx, self.diff_base(idx))
     }
 
     pub fn get_file_diff(&self, sha: &str, path: &str) -> Result<FileDiff, GitMapError> {
@@ -186,7 +188,22 @@ impl RepoEngine {
             .get(sha)
             .copied()
             .ok_or_else(|| GitMapError::CommitNotFound(sha.to_string()))?;
-        diff::get_file_diff(&self.repo.to_thread_local(), &self.arena, idx, path)
+        diff::get_file_diff(
+            &self.repo.to_thread_local(),
+            &self.arena,
+            idx,
+            self.diff_base(idx),
+            path,
+        )
+    }
+
+    /// The parent a commit's changes are shown against: the one its lane continues through.
+    /// That is the first parent, except at a foxtrot merge, where the lane's own history is the
+    /// second parent and the first is the branch being brought in.
+    fn diff_base(&self, idx: u32) -> Option<u32> {
+        let branch = self.reconstructed.commit_owner[idx as usize]
+            .and_then(|c| spine_branch(&self.reconstructed.containers[c]));
+        spine_parent(&self.arena, idx, branch)
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Vec<SearchHit> {
