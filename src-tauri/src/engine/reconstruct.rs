@@ -1,7 +1,9 @@
 use std::collections::{HashSet, VecDeque};
 
 use crate::engine::loader::CommitArena;
-use crate::engine::naming::recover_branch_name_for_parent;
+use crate::engine::naming::{
+    recover_branch_name, recover_branch_name_for_parent, RecoveredBranchName,
+};
 use crate::engine::trunk::select_trunks;
 use crate::models::{BranchKind, BranchStatus, MergeType, NameSource};
 
@@ -33,7 +35,7 @@ pub struct InternalContainer {
     pub tip_commit_idx: u32,
     pub direct_merge_commit_idx: Option<u32>,
     pub target_container: Option<usize>,
-    /// Ordered oldest -> newest along the container's first-parent spine
+    /// Ordered oldest -> newest along the container's spine (see [`spine_parent`])
     pub commit_indices: Vec<u32>,
     pub target_hint: Option<String>,
 }
@@ -47,10 +49,70 @@ pub struct ReconstructedGraph {
     pub commit_pos_in_branch: Vec<usize>,
 }
 
+/// True if `name` (from a merge message) is `branch` or its remote-tracking twin
+/// (`main` for `origin/main`).
+fn names_branch(name: &str, branch: &str) -> bool {
+    branch == name || branch.strip_suffix(name).is_some_and(|prefix| prefix.ends_with('/'))
+}
+
+/// A "foxtrot" merge on `branch`: `branch` was merged *into* another branch ("Merge branch
+/// 'main' into feature") and then fast-forwarded onto that merge. Its first parent is the other
+/// branch; `branch`'s own history continues through the second.
+pub fn is_foxtrot_merge(arena: &CommitArena, idx: u32, branch: &str) -> bool {
+    let commit = &arena.commits[idx as usize];
+    if commit.parents.len() != 2 {
+        return false;
+    }
+    // Cheap filter before the regexes: a foxtrot message names this branch as the source and
+    // some target, e.g. "Merge branch 'next' into …" for `origin/next`.
+    let short = branch.rsplit('/').next().unwrap_or(branch);
+    if !commit.summary.contains(" into ") || !commit.summary.contains(short) {
+        return false;
+    }
+    let message = commit.full_message.as_deref().unwrap_or(&commit.summary);
+    let merged = recover_branch_name_for_parent(message, &commit.sha, 1);
+    merged.source == NameSource::MergeMessage
+        && names_branch(&merged.name, branch)
+        && merged
+            .target_hint
+            .as_deref()
+            .is_some_and(|target| !names_branch(target, branch))
+}
+
+/// The parent a lane continues through from `idx`: the first parent, except at a foxtrot
+/// merge on a lane named after a real ref (`branch`), where it is the second.
+pub fn spine_parent(arena: &CommitArena, idx: u32, branch: Option<&str>) -> Option<u32> {
+    let parents = &arena.commits[idx as usize].parents;
+    match branch {
+        Some(branch) if is_foxtrot_merge(arena, idx, branch) => parents.get(1).copied(),
+        _ => parents.first().copied(),
+    }
+}
+
+/// The ref name a container's spine follows, for foxtrot detection. Only trunk and live lanes
+/// know their real branch name.
+pub fn spine_branch(container: &InternalContainer) -> Option<&str> {
+    match container.kind {
+        BranchKind::Trunk | BranchKind::Live => Some(&container.display_name),
+        BranchKind::Ghost | BranchKind::Detached => None,
+    }
+}
+
 fn walk_first_parent_unclaimed(
     arena: &CommitArena,
     start_idx: u32,
     owner: &[Option<usize>],
+) -> (Vec<u32>, Option<u32>) {
+    walk_spine_unclaimed(arena, start_idx, owner, None)
+}
+
+/// Walks from `start_idx` towards the root along the spine (first parents, or second parents
+/// at `branch`'s foxtrot merges) until reaching a commit another lane owns.
+fn walk_spine_unclaimed(
+    arena: &CommitArena,
+    start_idx: u32,
+    owner: &[Option<usize>],
+    branch: Option<&str>,
 ) -> (Vec<u32>, Option<u32>) {
     let mut chain = Vec::new();
     let mut curr = Some(start_idx);
@@ -62,7 +124,7 @@ fn walk_first_parent_unclaimed(
             break;
         }
         chain.push(idx);
-        curr = arena.commits[idx as usize].parents.first().copied();
+        curr = spine_parent(arena, idx, branch);
     }
 
     chain.reverse(); // oldest -> newest
@@ -137,12 +199,22 @@ impl GhostBuilder {
             let commits_snapshot: Vec<u32> = containers[c_idx].commit_indices[start..].to_vec();
             self.processed_up_to[c_idx] = containers[c_idx].commit_indices.len();
 
+            let branch = spine_branch(&containers[c_idx]).map(str::to_owned);
             for m_idx in commits_snapshot {
                 let parents = &arena.commits[m_idx as usize].parents;
                 if parents.len() < 2 {
                     continue;
                 }
-                for &pk_idx in &parents[1..] {
+                // At a foxtrot merge the lane continued through P2, so P1 is the merged side.
+                let merged: &[u32] = if branch
+                    .as_deref()
+                    .is_some_and(|b| is_foxtrot_merge(arena, m_idx, b))
+                {
+                    &parents[..1]
+                } else {
+                    &parents[1..]
+                };
+                for &pk_idx in merged {
                     self.process_merge_parent(arena, owner, containers, edges, c_idx, m_idx, pk_idx);
                 }
             }
@@ -204,8 +276,25 @@ impl GhostBuilder {
             .iter()
             .position(|&p| p == pk_idx)
             .unwrap_or(1);
-        let recovered =
-            recover_branch_name_for_parent(merge_msg, &arena.commits[pk_idx as usize].sha, parent_pos);
+        let pk_sha = &arena.commits[pk_idx as usize].sha;
+        let recovered = match parent_pos {
+            // Foxtrot: the merged first parent is the branch the merge was made on ("into X").
+            0 => {
+                let message = recover_branch_name_for_parent(merge_msg, pk_sha, 1);
+                match message.target_hint {
+                    Some(target) => RecoveredBranchName {
+                        name: target,
+                        pr_number: None,
+                        target_hint: None,
+                        source: NameSource::MergeMessage,
+                        from_remote: false,
+                    },
+                    // Not reached: `is_foxtrot_merge` requires an "into" target.
+                    None => recover_branch_name("", pk_sha),
+                }
+            }
+            _ => recover_branch_name_for_parent(merge_msg, pk_sha, parent_pos),
+        };
 
         // "Merge branch 'main' of github.com:org/repo" into main: the P2 side is the same
         // branch's remote work, not a separate (deleted) branch.
@@ -294,7 +383,7 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
         if owner[tip_idx as usize].is_some() {
             continue;
         }
-        let (chain, fork_idx) = walk_first_parent_unclaimed(arena, tip_idx, &owner);
+        let (chain, fork_idx) = walk_spine_unclaimed(arena, tip_idx, &owner, Some(&name));
         if chain.is_empty() {
             continue;
         }
@@ -333,7 +422,7 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
             }
             continue;
         }
-        let (chain, fork_idx) = walk_first_parent_unclaimed(arena, tip_idx, &owner);
+        let (chain, fork_idx) = walk_spine_unclaimed(arena, tip_idx, &owner, Some(&name));
         if chain.is_empty() {
             continue;
         }

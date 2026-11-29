@@ -6,24 +6,24 @@ expression: "summarize(&engine, &[\"main work\", \"feature work\"])"
 
 lanes:
   main [Trunk/Trunk, named by Ref] refs=["main"]
-    commits: "init", "feature work", "Merge branch 'main' into feature"
-  main (pulled) [Ghost/Pulled, named by MergeMessage]
-    commits: "main work"
+    commits: "init", "main work", "Merge branch 'main' into feature"
+  feature [Ghost/MergedAndDeleted, named by MergeMessage]
+    commits: "feature work"
     forks from: main at "init"
+    merged into: main via "Merge branch 'main' into feature"
 
 edges:
-  main (pulled) -> main SyncBackMerge via "Merge branch 'main' into feature"
+  feature -> main ForwardMerge via "Merge branch 'main' into feature"
 
 merge commits:
-  "Merge branch 'main' into feature" SyncBackMerge parents: "feature work", "main work"
+  "Merge branch 'main' into feature" ForwardMerge parents: "feature work", "main work"
 
 lineage of "main work":
-  taken from: main at "init"
-  created in: main (pulled) (Ghost/Pulled, commit 1 of 1)
-  merged into: - (is_merged: true)
-  also reached: main via "Merge branch 'main' into feature"
-
-lineage of "feature work":
   taken from: -
   created in: main (Trunk/Trunk, commit 2 of 3)
   merged into: - (is_merged: false)
+
+lineage of "feature work":
+  taken from: main at "init"
+  created in: feature (Ghost/MergedAndDeleted, commit 1 of 1)
+  merged into: main via "Merge branch 'main' into feature"

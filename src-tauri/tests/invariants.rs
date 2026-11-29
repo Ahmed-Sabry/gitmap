@@ -8,7 +8,9 @@ use gitmap_lib::engine::graph_payload;
 use gitmap_lib::engine::layout::compute_layout;
 use gitmap_lib::engine::lineage::{compute_lineage, is_ancestor};
 use gitmap_lib::engine::loader::{build_arena, compute_initials, CommitArena, RawCommit, RefSnapshot};
-use gitmap_lib::engine::reconstruct::{reconstruct_branches, ReconstructedGraph};
+use gitmap_lib::engine::reconstruct::{
+    reconstruct_branches, spine_branch, spine_parent, ReconstructedGraph,
+};
 use gitmap_lib::engine::trunk::default_trunk_patterns;
 use gitmap_lib::models::{BranchKind, BranchStatus, MergeType, TimeWindow};
 use gix::ObjectId;
@@ -65,11 +67,13 @@ fn oid(i: usize) -> ObjectId {
 fn message_for(i: usize, spec: &CommitSpec) -> String {
     let k = spec.message % 6;
     if spec.second_back.is_some() {
-        match spec.message % 5 {
+        match spec.message % 6 {
             0 => format!("Merge branch 'feature/{k}' into main"),
             1 => format!("Merge pull request #{i} from org/feature/{k}"),
             2 => "Merge branch 'main' of github.com:org/repo".to_string(),
             3 => format!("Merge remote-tracking branch 'origin/feature/{k}'"),
+            // A foxtrot when `main` is later fast-forwarded onto it.
+            4 => format!("Merge branch 'main' into feature/{k}"),
             _ => "Integrate things".to_string(),
         }
     } else {
@@ -197,18 +201,18 @@ fn check_ownership_and_lanes(arena: &CommitArena, g: &ReconstructedGraph) {
             assert_eq!(g.commit_pos_in_branch[idx as usize], pos, "position mismatch");
             if pos > 0 {
                 assert_eq!(
-                    arena.commits[idx as usize].parents.first().copied(),
+                    spine_parent(arena, idx, spine_branch(c)),
                     Some(c.commit_indices[pos - 1]),
-                    "lane {} is not a first-parent chain",
+                    "lane {} does not follow its spine (first parents, or second at foxtrots)",
                     c.id
                 );
             }
         }
         let first = c.commit_indices[0];
         assert_eq!(
-            arena.commits[first as usize].parents.first().copied(),
+            spine_parent(arena, first, spine_branch(c)),
             c.fork_commit_idx,
-            "fork commit of {} must be the first parent of its oldest commit",
+            "fork commit of {} must be the spine parent of its oldest commit",
             c.id
         );
         assert_eq!(c.tip_commit_idx, *c.commit_indices.last().unwrap(), "tip of {}", c.id);
@@ -249,9 +253,12 @@ fn check_edges(arena: &CommitArena, g: &ReconstructedGraph) {
         } else {
             assert!(matches!(e.merge_type, MergeType::ForwardMerge | MergeType::SyncBackMerge));
             assert_eq!(g.commit_owner[e.merge_commit_idx as usize], Some(e.to_container));
+            let merge = e.merge_commit_idx;
+            let lane_parent = spine_parent(arena, merge, spine_branch(&g.containers[e.to_container]));
             assert!(
-                arena.commits[e.merge_commit_idx as usize].parents[1..].contains(&e.source_tip_idx),
-                "edge {} source must be a P2..Pn of the merge",
+                arena.commits[merge as usize].parents.contains(&e.source_tip_idx)
+                    && Some(e.source_tip_idx) != lane_parent,
+                "edge {} source must be a merged parent (not the lane's own parent) of the merge",
                 e.id
             );
         }
