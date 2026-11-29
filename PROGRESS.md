@@ -10,7 +10,7 @@ Tracks Phase 1 (MVP) implementation status against [git_branch_lineage_visualize
 - **Classification & Layout (`engine/classify.rs`, `engine/layout.rs`):** Classifies `ForwardMerge`, `SyncBackMerge`, and `SquashInferred` commits, flags rebase hints, and computes compact topological `(column, swimlane_row)` coordinates with non-overlapping row packing.
 - **Lineage, Search & Diffs (`engine/lineage.rs`, `engine/search.rs`, `engine/diff.rs`):** 3-step Lineage Spotlight (`taken_from`, `created_in`, `merged_into` + binary-searched downstream reach and tags), fuzzy search (`nucleo-matcher`), changed-file stats, and line-level unified diffs (2,000-line cap + binary detection).
 - **Fast loading (`engine/loader.rs`):** the history walk runs with a temporary object cache and commit bodies are decoded in parallel (`rayon`, one `gix` handle per worker); the sidebar pages long lane lists (200 rows, "Show more"). `examples/bench_load.rs` times each stage (`cargo run --release --example bench_load -- <repo>`).
-- **Measured performance (11-core M-series Mac, time to first canvas frame):** cs249r_book (9k commits) ~0.25–0.5 s; git/git (86k commits, full history) ~1.1–1.8 s with a commit-graph file and ~2.3–2.9 s without one on a heavily loaded machine (open alone: 0.65 s without a commit-graph when the machine is idle). The PRD's 10k < 1 s target is met; 100k < 3 s is met with headroom only when idle.
+- **Measured performance (11-core M-series Mac, time to first canvas frame):** cs249r_book (9k commits) ~0.25–0.5 s; git/git (86k commits, full history) ~1.1–1.8 s with a commit-graph file and ~2.3–2.9 s without one on a heavily loaded machine (open alone: 0.65 s without a commit-graph when the machine is idle). The PRD's 10k < 1 s target is met. Repositories over 50k commits open on a one-year window with a notice (`store/initialWindow.ts`), which brings git/git to ~1.0–1.1 s without a commit-graph and ~0.35 s with one; "All" stays one click away.
 - **Sessions, IPC & Live Watcher (`commands.rs`, `watcher.rs`, `lib.rs`):** Async Tauri commands backed by `SessionManager` and a debounced `.git` watcher (`notify-debouncer-full`) emitting `repo-changed`.
 
 ### Frontend UI & 2D Canvas (`src/`)
@@ -30,7 +30,6 @@ Tracks Phase 1 (MVP) implementation status against [git_branch_lineage_visualize
 - `eslint` / `prettier` configuration.
 
 ### Performance & IPC Optimizations
-- Windowed initial render for very large repositories (PRD §10 says "initial windowed render"; the app currently opens on "All").
 - `load-progress` events and an explicit 200k+ commit windowing prompt.
 - Columnar binary `tauri::ipc::Response` for `get_graph`: not needed yet. On git/git the JSON path (build + serialize ~0.1 s, transfer + `JSON.parse` ~0.1–0.2 s) is a small share of the total; revisit above 200k commits.
 - Incremental arena appends in `watcher.rs` instead of a full reload when refs do move.

@@ -16,6 +16,8 @@ export function App() {
   const refreshCurrentRepo = useGitMapStore((s) => s.refreshCurrentRepo);
   const error = useGitMapStore((s) => s.error);
   const clearError = useGitMapStore((s) => s.clearError);
+  const notice = useGitMapStore((s) => s.notice);
+  const clearNotice = useGitMapStore((s) => s.clearNotice);
 
   useEffect(() => {
     void loadRecentRepos();
@@ -71,6 +73,19 @@ export function App() {
             type="button"
             onClick={clearError}
             className="text-rose-300 underline hover:text-rose-100"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {notice && (
+        <div className="flex items-center justify-between border-b border-sky-500/30 bg-sky-950/50 px-4 py-2 text-xs text-sky-200">
+          <span>{notice}</span>
+          <button
+            type="button"
+            onClick={clearNotice}
+            className="text-sky-300 underline hover:text-sky-100"
           >
             Dismiss
           </button>
