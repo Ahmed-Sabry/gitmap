@@ -22,11 +22,9 @@ for (const theme of ["dark", "light"] as const) {
   test.describe(`${theme} theme`, () => {
     test.use({ colorScheme: theme });
 
+    // With no saved theme GitMap follows the system appearance.
     test.beforeEach(async ({ app, page }) => {
-      if (theme === "light") {
-        await page.getByRole("button", { name: "Switch to light theme" }).click();
-        await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-      }
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       void app;
     });
 
@@ -34,7 +32,6 @@ for (const theme of ["dark", "light"] as const) {
       await audit(page, "start");
       await app.open(FIXTURES.showcase);
       await page.reload();
-      if (theme === "light") await page.getByRole("button", { name: "Switch to light theme" }).click();
       await expect(page.getByRole("region", { name: "Recent" })).toBeVisible();
       await audit(page, "start with recents");
       await app.queueDialog("/not/a/repo");
@@ -53,7 +50,7 @@ for (const theme of ["dark", "light"] as const) {
 
     test("overlays", async ({ app, page }) => {
       await app.open(FIXTURES.showcase);
-      await page.keyboard.press("ControlOrMeta+k");
+      await app.shortcut("k");
       await page.keyboard.type("search");
       await expect(page.getByRole("option").first()).toBeVisible();
       await audit(page, "search");

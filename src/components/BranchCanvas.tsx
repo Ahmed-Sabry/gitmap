@@ -25,6 +25,7 @@ import { useGitMapStore } from "../store/useGitMapStore";
 import { CanvasHud } from "./CanvasHud";
 import { EmptyState } from "./EmptyState";
 import { formatDate } from "./LineageRail";
+import { LoadingOverlay } from "./LoadingOverlay";
 import { MapContextMenu, type MenuItem } from "./MapContextMenu";
 import { MapHoverCard, type HoverTarget } from "./MapHoverCard";
 import { branchStatusLabel } from "./ui/StatusBadge";
@@ -75,6 +76,8 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   const selectCommit = useGitMapStore((s) => s.selectCommit);
   const toggleBranchExpanded = useGitMapStore((s) => s.toggleBranchExpanded);
   const copy = useGitMapStore((s) => s.copy);
+  const consumeRestoredViewport = useGitMapStore((s) => s.consumeRestoredViewport);
+  const rememberViewport = useGitMapStore((s) => s.rememberViewport);
   const focusOnCommit = useGitMapStore((s) => s.focusOnCommit);
   const focusNonce = useGitMapStore((s) => s.focusNonce);
   const focusCommitSha = useGitMapStore((s) => s.focusCommitSha);
@@ -82,6 +85,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   const fitRequestNonce = useGitMapStore((s) => s.fitRequestNonce);
   const theme = useGitMapStore((s) => s.theme);
   const loading = useGitMapStore((s) => s.loading);
+  const loadStage = useGitMapStore((s) => s.loadStage);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -217,6 +221,15 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   // A repository opened, or the window or trunk changed: start from a readable overview.
   useEffect(() => {
     if (!graph || scene.branches.length === 0) return;
+    const restored = useGitMapStore.getState().restoredViewport;
+    if (restored) {
+      // Reopening a repository: back where the user left it.
+      consumeRestoredViewport();
+      setVp(restored);
+      setZoomPercent(restored.zoom * 100);
+      autoViewRef.current = false;
+      return;
+    }
     const view = measureView();
     const next = openingView(scene.worldBounds, view.width, view.height, 48);
     setVp(next);
@@ -248,6 +261,13 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     setZoomPercent(fitted.zoom * 100);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusBranchId]);
+
+  // Remember where the user left the map, once it has settled after they moved it.
+  useEffect(() => {
+    if (!graph || autoViewRef.current) return;
+    const t = setTimeout(() => rememberViewport(vp), 600);
+    return () => clearTimeout(t);
+  }, [vp, graph, rememberViewport]);
 
   // Render main canvas + minimap on dirty state
   useEffect(() => {
@@ -752,6 +772,8 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   const hoverTarget: HoverTarget | null = useMemo(() => {
     if (!hoverKey || shownHoverKey !== hoverKey || isDragging || !hoverPoint) return null;
     if (hoveredCommitSha) {
+      // The spotlight already shows the selected commit.
+      if (hoveredCommitSha === selectedCommitSha) return null;
       const pc = scene.commitBySha.get(hoveredCommitSha);
       if (!pc) return null;
       return {
@@ -762,7 +784,16 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     }
     const pb = hoveredBranchId ? scene.branchById.get(hoveredBranchId) : undefined;
     return pb ? { kind: "lane", branch: pb.branch } : null;
-  }, [hoverKey, shownHoverKey, isDragging, hoverPoint, hoveredCommitSha, hoveredBranchId, scene]);
+  }, [
+    hoverKey,
+    shownHoverKey,
+    isDragging,
+    hoverPoint,
+    hoveredCommitSha,
+    hoveredBranchId,
+    selectedCommitSha,
+    scene,
+  ]);
 
   // A commit's card hangs off the commit itself; a lane's follows the pointer.
   const hoverAnchor =
@@ -777,6 +808,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     return (
       <EmptyState
         loading={loading}
+        loadStage={loadStage}
         recentRepos={recentRepos}
         onOpenRepo={onOpenRepo}
         onOpenRecent={(path) => void openRepository(path)}
@@ -836,6 +868,8 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
       <div aria-live="polite" aria-atomic="true" className="sr-only" data-testid="map-announcer">
         {announcement}
       </div>
+
+      {loadStage && <LoadingOverlay stage={loadStage} />}
 
       {menu && menuItems.length > 0 && (
         <MapContextMenu

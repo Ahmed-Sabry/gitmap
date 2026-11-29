@@ -20,12 +20,18 @@ test("the branch index collapses and expands with its button", covers("toolbar.s
   await expect(index).not.toHaveAttribute("aria-hidden", "true");
 });
 
-test("Ctrl/⌘+B toggles the branch index", covers("keys.sidebar"), async ({ page }) => {
+test("Ctrl/⌘+B toggles the branch index", covers("keys.sidebar"), async ({ app, page }) => {
   const index = page.locator('aside[aria-label="Branch index"]');
-  await page.keyboard.press("ControlOrMeta+b");
+  await app.shortcut("b");
   await expect(index).toHaveAttribute("aria-hidden", "true");
-  await page.keyboard.press("ControlOrMeta+b");
+  await app.shortcut("b");
   await expect(index).not.toHaveAttribute("aria-hidden", "true");
+});
+
+test("follows the system appearance until a theme is chosen", covers("toolbar.theme"), async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
 test("switches between dark and light themes", covers("toolbar.theme"), async ({ app, page }) => {

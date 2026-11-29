@@ -8,22 +8,22 @@ test.beforeEach(async ({ app }) => {
 const palette = (page: import("@playwright/test").Page) =>
   page.getByRole("dialog", { name: "Search the repository" });
 
-test("opens from the toolbar and with the shortcut", covers("palette.open"), async ({ page }) => {
+test("opens from the toolbar and with the shortcut", covers("palette.open"), async ({ app, page }) => {
   await page.getByRole("button", { name: /Search commits, branches, authors/ }).click();
   await expect(palette(page)).toBeVisible();
   await expect(palette(page).getByRole("combobox")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(palette(page)).toBeHidden();
 
-  await page.keyboard.press("ControlOrMeta+k");
+  await app.shortcut("k");
   await expect(palette(page)).toBeVisible();
   // The shortcut toggles it closed again.
-  await page.keyboard.press("ControlOrMeta+k");
+  await app.shortcut("k");
   await expect(palette(page)).toBeHidden();
 });
 
-test("searches commits and branches as you type", covers("palette.search"), async ({ page }) => {
-  await page.keyboard.press("ControlOrMeta+k");
+test("searches commits and branches as you type", covers("palette.search"), async ({ app, page }) => {
+  await app.shortcut("k");
   await page.keyboard.type("search");
   const results = palette(page).getByRole("listbox", { name: "Results" }).getByRole("option");
   await expect(results.first()).toContainText("feature/search");
@@ -35,7 +35,7 @@ test("searches commits and branches as you type", covers("palette.search"), asyn
 });
 
 test("arrow keys move through results and Enter opens one", covers("palette.keyboard"), async ({ app, page }) => {
-  await page.keyboard.press("ControlOrMeta+k");
+  await app.shortcut("k");
   await page.keyboard.type("search");
   const combobox = palette(page).getByRole("combobox");
   const options = palette(page).getByRole("option");
@@ -57,7 +57,7 @@ test("arrow keys move through results and Enter opens one", covers("palette.keyb
 });
 
 test("clicking a commit result selects it and centres the map on it", covers("palette.click"), async ({ app, page }) => {
-  await page.keyboard.press("ControlOrMeta+k");
+  await app.shortcut("k");
   await page.keyboard.type("Add login form");
   await palette(page).getByRole("option", { name: /Add login form/ }).click();
   await expect(palette(page)).toBeHidden();

@@ -20,7 +20,8 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : [["list"]],
   expect: {
-    toHaveScreenshot: { maxDiffPixelRatio: 0.002, animations: "disabled" },
+    // Small tolerance for anti-aliasing differences between machines.
+    toHaveScreenshot: { maxDiffPixelRatio: 0.01, threshold: 0.25, animations: "disabled" },
   },
   // Screenshot baselines are taken on Linux (CI); other platforms render text differently.
   snapshotPathTemplate: "{testDir}/__screenshots__/{projectName}/{testFilePath}/{arg}{ext}",

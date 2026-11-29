@@ -17,6 +17,11 @@ import { friendlyError } from "./errorMessages";
 import { hasModKey } from "./platform";
 import { useGitMapStore } from "./store/useGitMapStore";
 
+/** Widths of the branch index and the lineage spotlight (w-60, w-88) and the smallest map. */
+const SIDEBAR_W = 240;
+const SPOTLIGHT_W = 352;
+const MIN_MAP_W = 560;
+
 export function App() {
   const openRepository = useGitMapStore((s) => s.openRepository);
   const loadRecentRepos = useGitMapStore((s) => s.loadRecentRepos);
@@ -30,6 +35,9 @@ export function App() {
   const notice = useGitMapStore((s) => s.notice);
   const clearNotice = useGitMapStore((s) => s.clearNotice);
   const toggleSidebar = useGitMapStore((s) => s.toggleSidebar);
+  const loadSettings = useGitMapStore((s) => s.loadSettings);
+  const autoCollapseSidebar = useGitMapStore((s) => s.autoCollapseSidebar);
+  const spotlightOpen = useGitMapStore((s) => s.selectedCommitSha !== null);
   const goBack = useGitMapStore((s) => s.goBack);
   const setShortcutsOpen = useGitMapStore((s) => s.setShortcutsOpen);
   const goForward = useGitMapStore((s) => s.goForward);
@@ -38,7 +46,20 @@ export function App() {
 
   useEffect(() => {
     void loadRecentRepos();
-  }, [loadRecentRepos]);
+    void loadSettings();
+  }, [loadRecentRepos, loadSettings]);
+
+  // In a narrow window the branch index steps aside while the lineage spotlight is open, so the
+  // map keeps a usable width, and comes back when the spotlight closes or the window grows.
+  useEffect(() => {
+    const check = () => {
+      const roomy = window.innerWidth - SIDEBAR_W - SPOTLIGHT_W >= MIN_MAP_W;
+      autoCollapseSidebar(spotlightOpen && !roomy);
+    };
+    check();
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
+  }, [spotlightOpen, autoCollapseSidebar]);
 
   // Panels follow the theme through CSS variables keyed on this attribute (index.css).
   useEffect(() => {

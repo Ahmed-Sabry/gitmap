@@ -111,3 +111,16 @@
     }
   }
 }
+
+/* Indeterminate progress sweep (LoadProgress). */
+@keyframes gm-indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(400%);
+  }
+}
+.gm-indeterminate {
+  animation: gm-indeterminate 1.1s ease-in-out infinite;
+}

@@ -178,6 +178,17 @@ export class GitMapApp {
     return this.page.locator("canvas").first();
   }
 
+  /** The shortcut modifier the app expects: ⌘ when it believes it runs on a Mac (WebKit's
+   * Safari profile), Ctrl otherwise. Playwright's ControlOrMeta follows the host OS instead. */
+  async mod(): Promise<"Meta" | "Control"> {
+    return this.page.evaluate(() => (/Mac|iPhone|iPad/.test(navigator.userAgent) ? "Meta" : "Control"));
+  }
+
+  /** Presses a shortcut with the app's modifier, e.g. `shortcut("k")`. */
+  async shortcut(key: string) {
+    await this.page.keyboard.press(`${await this.mod()}+${key}`);
+  }
+
   /** Text the app copied to the clipboard, in order. */
   async copied(): Promise<string[]> {
     return this.page.evaluate(() => [...window.__gitmapE2E.copied]);

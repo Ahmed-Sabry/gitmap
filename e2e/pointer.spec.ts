@@ -120,3 +120,12 @@ test("a drag keeps panning past the map's edge", covers("map.touch", "map.pan"),
   expect(after.panX - before.panX).toBeCloseTo(box.x - 60 - start.x, 0);
   expect(await app.selectedSha()).toBeNull();
 });
+
+test("no hover card over the selected commit", covers("map.hover-card"), async ({ app, page }) => {
+  const sha = await app.sha("Add search");
+  await app.clickCommit(sha);
+  const p = await app.commitPoint(sha);
+  await page.mouse.move(p.x + 1, p.y);
+  await page.waitForTimeout(300);
+  await expect(card(page)).toBeHidden();
+});

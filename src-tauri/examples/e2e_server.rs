@@ -14,6 +14,7 @@
 //! Other endpoints:
 //! - `POST /reset` closes every session and rebuilds the `live` fixture (test isolation).
 //! - `POST /fixture/<name>/commit` adds a commit to a fixture repo (live reload tests).
+//! - `POST /delay` (`{"command": "get_graph", "ms": 800}`) slows a command, for loading states.
 //! - `GET /health` answers once the fixtures are built.
 
 #[path = "../tests/common/mod.rs"]
@@ -292,13 +293,34 @@ fn handle(mut stream: TcpStream, state: &Shared) -> std::io::Result<()> {
     stream.flush()
 }
 
+/// Artificial latency per command (`POST /delay`), so tests can watch loading states.
+static DELAYS: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+
 fn route(method: &str, path: &str, args: Value, state: &Shared) -> (u16, Value) {
+    if method == "POST" && path == "/delay" {
+        let command = args["command"].as_str().unwrap_or("").to_string();
+        let ms = args["ms"].as_u64().unwrap_or(0);
+        DELAYS.lock().unwrap().get_or_insert_with(HashMap::new).insert(command, ms);
+        return (200, json!("ok"));
+    }
+    if let Some(command) = path.strip_prefix("/invoke/") {
+        let ms = DELAYS
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|d| d.get(command).copied())
+            .unwrap_or(0);
+        if ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
+    }
     let mut st = state.lock().unwrap();
     if method == "GET" && path == "/health" {
         return (200, json!("ok"));
     }
     if method == "POST" && path == "/reset" {
         st.sessions.clear();
+        *DELAYS.lock().unwrap() = None;
         st.fixtures.insert("live".to_string(), Fixture { repo: build_live() });
         return (200, json!("ok"));
     }

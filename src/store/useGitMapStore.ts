@@ -27,6 +27,11 @@ async function fetchGraph(args: {
 }
 
 const STORE_FILE = "gitmap-settings.json";
+const DEFAULT_FILTERS: DeclutterFilters = {
+  groupLinear: false,
+  hideSyncMerges: false,
+  hideStale: false,
+};
 /** Selections remembered for back/forward. */
 const HISTORY_LIMIT = 100;
 
@@ -65,6 +70,76 @@ async function removeRecentRepoFromStore(path: string): Promise<RecentRepo[] | n
   } catch {
     return null;
   }
+}
+
+export interface LoadStage {
+  /** e.g. "Reading history" */
+  label: string;
+  /** e.g. the folder being opened, or how many commits are being laid out */
+  detail: string | null;
+  step: number;
+  steps: number;
+  /** Date.now() when the whole load began. */
+  startedAt: number;
+}
+
+function windowLabel(w: TimeWindow): string {
+  switch (w.kind) {
+    case "days30":
+      return "the last 30 days";
+    case "months3":
+      return "the last 3 months";
+    case "year1":
+      return "the last year";
+    case "all":
+      return "all history";
+    default:
+      return "the chosen dates";
+  }
+}
+
+/** What GitMap remembers about one repository between sessions. */
+export interface RepoView {
+  timeWindow?: TimeWindow;
+  filters?: DeclutterFilters;
+  viewport?: { panX: number; panY: number; zoom: number };
+}
+
+async function readSetting<T>(key: string): Promise<T | undefined> {
+  try {
+    const store = await load(STORE_FILE);
+    return (await store.get<T>(key)) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function writeSetting(key: string, value: unknown): Promise<void> {
+  try {
+    const store = await load(STORE_FILE);
+    await store.set(key, value);
+    await store.save();
+  } catch {
+    // Settings are a convenience; never fail an action over them.
+  }
+}
+
+async function readRepoView(repoPath: string): Promise<RepoView> {
+  const all = (await readSetting<Record<string, RepoView>>("repoViews")) ?? {};
+  return all[repoPath] ?? {};
+}
+
+async function saveRepoView(repoPath: string, patch: RepoView): Promise<void> {
+  const all = (await readSetting<Record<string, RepoView>>("repoViews")) ?? {};
+  all[repoPath] = { ...all[repoPath], ...patch };
+  await writeSetting("repoViews", all);
+}
+
+/** The OS appearance, for a first run with no saved theme. */
+function systemTheme(): "dark" | "light" {
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches
+    ? "light"
+    : "dark";
 }
 
 async function readTrunkPatterns(repoPath: string): Promise<string[] | null> {
@@ -119,8 +194,12 @@ interface GitMapState {
   isShortcutsOpen: boolean;
   /** The branch index rail on the left; collapsed with ⌘B to give the map the full width. */
   isSidebarOpen: boolean;
+  /** The branch index stepped aside on its own to make room for the map (narrow windows). */
+  sidebarAutoCollapsed: boolean;
   theme: "dark" | "light";
   loading: boolean;
+  /** What a load is doing right now, shown while it takes a while. */
+  loadStage: LoadStage | null;
   error: string | null;
   /** The folder whose opening produced `error`, so the banner can offer what to do next. */
   errorPath: string | null;
@@ -128,6 +207,13 @@ interface GitMapState {
   toast: { id: number; text: string } | null;
 
   loadRecentRepos: () => Promise<void>;
+  /** Restores the theme and the branch index's state from the last session. */
+  loadSettings: () => Promise<void>;
+  /** A viewport saved for the repository being opened, applied once by the map. */
+  restoredViewport: { panX: number; panY: number; zoom: number } | null;
+  consumeRestoredViewport: () => void;
+  /** Saves the map's pan and zoom for the open repository. */
+  rememberViewport: (vp: { panX: number; panY: number; zoom: number }) => void;
   removeRecentRepo: (path: string) => Promise<void>;
   openRepository: (path: string) => Promise<void>;
   refreshCurrentRepo: () => Promise<void>;
@@ -153,6 +239,8 @@ interface GitMapState {
   loadFileDiff: (sha: string, path: string) => Promise<void>;
   toggleTheme: () => void;
   toggleSidebar: () => void;
+  /** Hides (true) or restores (false) the branch index without changing the saved preference. */
+  autoCollapseSidebar: (collapse: boolean) => void;
   clearError: () => void;
   /** Copies text and confirms it with a toast naming `what` was copied. */
   copy: (text: string, what: string) => Promise<void>;
@@ -175,11 +263,7 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   timeWindow: { kind: "all" },
   timeWindowAuto: false,
   notice: null,
-  filters: {
-    groupLinear: false,
-    hideSyncMerges: false,
-    hideStale: false,
-  },
+  filters: DEFAULT_FILTERS,
   zoomPercent: 100,
   focusCommitSha: null,
   focusNonce: 0,
@@ -193,8 +277,11 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   isTrunkSettingsOpen: false,
   isShortcutsOpen: false,
   isSidebarOpen: true,
-  theme: "dark",
+  sidebarAutoCollapsed: false,
+  theme: systemTheme(),
+  restoredViewport: null,
   loading: false,
+  loadStage: null,
   error: null,
   errorPath: null,
   toast: null,
@@ -202,6 +289,22 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   loadRecentRepos: async () => {
     const recents = await readRecentRepos();
     set({ recentRepos: recents });
+  },
+
+  loadSettings: async () => {
+    const theme = await readSetting<"dark" | "light">("theme");
+    const sidebar = await readSetting<boolean>("sidebarOpen");
+    set({
+      ...(theme === "dark" || theme === "light" ? { theme } : {}),
+      ...(typeof sidebar === "boolean" ? { isSidebarOpen: sidebar } : {}),
+    });
+  },
+
+  consumeRestoredViewport: () => set({ restoredViewport: null }),
+
+  rememberViewport: (vp) => {
+    const { summary } = get();
+    if (summary) void saveRepoView(summary.repo_path, { viewport: vp });
   },
 
   removeRecentRepo: async (path: string) => {
@@ -213,18 +316,34 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   },
 
   openRepository: async (path: string) => {
-    set({ loading: true, error: null, errorPath: null, notice: null });
+    const startedAt = Date.now();
+    set({
+      loading: true,
+      error: null,
+      errorPath: null,
+      notice: null,
+      loadStage: { label: "Reading history", detail: path, step: 1, steps: 2, startedAt },
+    });
     try {
       const savedPatterns = await readTrunkPatterns(path);
+      const saved = await readRepoView(path);
       const summary = await invoke<RepoSummary>("open_repository", {
         path,
         trunkPatterns: savedPatterns,
       });
-      const initial = chooseInitialWindow(
-        get().timeWindow,
-        get().timeWindowAuto,
-        summary.total_commits,
-      );
+      // A window chosen for this repository last time wins over the automatic one.
+      const initial = saved.timeWindow
+        ? { window: saved.timeWindow, auto: false }
+        : chooseInitialWindow(get().timeWindow, get().timeWindowAuto, summary.total_commits);
+      set({
+        loadStage: {
+          label: "Laying out the map",
+          detail: `${summary.total_commits.toLocaleString()} commits · ${summary.branches_count.toLocaleString()} branches`,
+          step: 2,
+          steps: 2,
+          startedAt,
+        },
+      });
       const graph = await fetchGraph({
         repoId: summary.repo_id,
         window: initial.window,
@@ -245,11 +364,14 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
         selectedBranchId: null,
         history: [],
         historyIndex: -1,
+        filters: saved.filters ?? DEFAULT_FILTERS,
+        restoredViewport: saved.viewport ?? null,
         lineage: null,
         commitDetails: null,
         changedFiles: [],
         fileDiffs: {},
         loading: false,
+        loadStage: null,
         fitRequestNonce: get().fitRequestNonce + 1,
         timeWindow: initial.window,
         timeWindowAuto: initial.auto,
@@ -261,6 +383,7 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
     } catch (err) {
       set({
         loading: false,
+        loadStage: null,
         error: err instanceof Error ? err.message : String(err),
         errorPath: path,
       });
@@ -288,7 +411,11 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
     set({ timeWindow: window, timeWindowAuto: false, notice: null });
     const { summary } = get();
     if (!summary) return;
-    set({ loading: true });
+    void saveRepoView(summary.repo_path, { timeWindow: window, viewport: undefined });
+    set({
+      loading: true,
+      loadStage: { label: `Loading ${windowLabel(window)}`, detail: null, step: 1, steps: 1, startedAt: Date.now() },
+    });
     try {
       const graph = await fetchGraph({
         repoId: summary.repo_id,
@@ -297,11 +424,13 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
       set({
         graph,
         loading: false,
+        loadStage: null,
         fitRequestNonce: get().fitRequestNonce + 1,
       });
     } catch (err) {
       set({
         loading: false,
+        loadStage: null,
         error: err instanceof Error ? err.message : String(err),
       });
     }
@@ -409,13 +538,10 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   },
 
   toggleFilter: (key: keyof DeclutterFilters) => {
-    const prev = get().filters;
-    set({
-      filters: {
-        ...prev,
-        [key]: !prev[key],
-      },
-    });
+    const filters = { ...get().filters, [key]: !get().filters[key] };
+    set({ filters });
+    const { summary } = get();
+    if (summary) void saveRepoView(summary.repo_path, { filters });
   },
 
   setZoomPercent: (pct: number) => {
@@ -451,7 +577,10 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   setTrunkPatterns: async (patterns: string[]) => {
     const { summary, timeWindow } = get();
     if (!summary) return;
-    set({ loading: true });
+    set({
+      loading: true,
+      loadStage: { label: "Rebuilding lanes", detail: patterns.join(", "), step: 1, steps: 1, startedAt: Date.now() },
+    });
     try {
       await saveTrunkPatterns(summary.repo_path, patterns);
       const updatedSummary = await invoke<RepoSummary>("set_trunk_patterns", {
@@ -466,12 +595,14 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
         summary: updatedSummary,
         graph,
         loading: false,
+        loadStage: null,
         isTrunkSettingsOpen: false,
         fitRequestNonce: get().fitRequestNonce + 1,
       });
     } catch (err) {
       set({
         loading: false,
+        loadStage: null,
         error: err instanceof Error ? err.message : String(err),
       });
     }
@@ -500,10 +631,22 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   },
 
   toggleTheme: () => {
-    set({ theme: get().theme === "dark" ? "light" : "dark" });
+    const theme = get().theme === "dark" ? "light" : "dark";
+    set({ theme });
+    void writeSetting("theme", theme);
   },
 
-  toggleSidebar: () => set({ isSidebarOpen: !get().isSidebarOpen }),
+  toggleSidebar: () => {
+    const open = !get().isSidebarOpen;
+    set({ isSidebarOpen: open, sidebarAutoCollapsed: false });
+    void writeSetting("sidebarOpen", open);
+  },
+
+  autoCollapseSidebar: (collapse: boolean) => {
+    const { isSidebarOpen, sidebarAutoCollapsed } = get();
+    if (collapse && isSidebarOpen) set({ isSidebarOpen: false, sidebarAutoCollapsed: true });
+    else if (!collapse && sidebarAutoCollapsed) set({ isSidebarOpen: true, sidebarAutoCollapsed: false });
+  },
 
   clearError: () => set({ error: null, errorPath: null }),
 

@@ -1,5 +1,7 @@
 import { FolderOpen, X } from "lucide-react";
+import type { LoadStage } from "../store/useGitMapStore";
 import type { RecentRepo } from "../types/gitmap";
+import { LoadProgress } from "./LoadingOverlay";
 import { IconButton } from "./ui/IconButton";
 import { cx, FOCUS_RING } from "./ui/styles";
 
@@ -9,6 +11,7 @@ export interface EmptyStateProps {
   onOpenRepo: () => void;
   onOpenRecent: (path: string) => void;
   onRemoveRecent?: (path: string) => void;
+  loadStage?: LoadStage | null;
   /** For tests; defaults to the current time. */
   now?: number;
 }
@@ -36,6 +39,7 @@ export function EmptyState({
   onOpenRepo,
   onOpenRecent,
   onRemoveRecent,
+  loadStage,
   now,
 }: EmptyStateProps) {
   const at = now ?? Date.now();
@@ -88,6 +92,12 @@ export function EmptyState({
             </span>
           </span>
         </button>
+
+        {loading && loadStage && (
+          <div className="mt-4">
+            <LoadProgress stage={loadStage} />
+          </div>
+        )}
 
         {recentRepos.length > 0 && (
           <section className="mt-8" aria-labelledby="gm-recent-heading">
