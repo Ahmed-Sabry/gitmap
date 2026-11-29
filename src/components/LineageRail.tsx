@@ -10,6 +10,11 @@ export interface LineageRailProps {
   /** Status of any lane by id, so origin and destination stations take their lane's signal. */
   statusOf: (branchId: string) => BranchStatus | undefined;
   onLocate: (sha: string) => void;
+  /**
+   * The rail of a whole branch rather than of one commit: the middle station is the branch
+   * itself (with its commit count and active period) instead of the commit's position in it.
+   */
+  branch?: { totalCommits: number; firstTs: number; lastTs: number };
 }
 
 export function formatDate(unixSec: number): string {
@@ -155,7 +160,14 @@ function Sha({ children }: { children: ReactNode }) {
  * was taken from, the lane it was created in (the accent "you are here" station), and where it
  * went — the direct merge target, every lane it later reached, and the tags that contain it.
  */
-export function LineageRail({ lineage, statusOf, onLocate }: LineageRailProps) {
+/** "Mar 3 – Mar 9, 2026", or one date when both fall on the same day. */
+export function formatRange(fromSec: number, toSec: number): string {
+  const a = formatDate(fromSec);
+  const b = formatDate(toSec);
+  return a === b ? a : `${a} – ${b}`;
+}
+
+export function LineageRail({ lineage, statusOf, onLocate, branch: whole }: LineageRailProps) {
   const { taken_from: origin, created_in: branch, merged_into: dest } = lineage;
   const branchColor = signal(branch.status);
   const onTrunk = !dest.is_merged && branch.status === "Trunk";
@@ -203,7 +215,7 @@ export function LineageRail({ lineage, statusOf, onLocate }: LineageRailProps) {
       </Station>
 
       <Station
-        label="Created in"
+        label={whole ? "This branch" : "Created in"}
         glyph="beacon"
         color={branchColor}
         above={intoBranch}
@@ -215,6 +227,12 @@ export function LineageRail({ lineage, statusOf, onLocate }: LineageRailProps) {
           </span>
           <StatusBadge status={branch.status} />
         </div>
+        {whole ? (
+          <div className="mt-1 text-ink-secondary tabular-nums">
+            {whole.totalCommits.toLocaleString()} commit{whole.totalCommits === 1 ? "" : "s"} ·{" "}
+            {formatRange(whole.firstTs, whole.lastTs)}
+          </div>
+        ) : (
         <div className="mt-1.5 flex items-center gap-2.5">
           <span className="shrink-0 text-ink-secondary tabular-nums">
             Commit {branch.commit_index} of {branch.total_commits_in_branch}
@@ -228,6 +246,7 @@ export function LineageRail({ lineage, statusOf, onLocate }: LineageRailProps) {
             </span>
           )}
         </div>
+        )}
       </Station>
 
       {onTrunk ? (

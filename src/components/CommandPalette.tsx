@@ -54,8 +54,10 @@ export function CommandPalette() {
 
   const chooseHit = (hit: SearchHit) => {
     setOpen(false);
+    // A result is shown on the map, so a Branch Review in front of it steps aside.
+    useGitMapStore.getState().closeBranchReview();
     if (hit.kind === "Branch" && hit.branch_id) {
-      void selectBranch(hit.branch_id);
+      void selectBranch(hit.branch_id, { fit: true });
     } else if (hit.sha) {
       void focusOnCommit(hit.sha);
     }

@@ -48,7 +48,7 @@ test("arrow keys move through results and Enter opens one", covers("palette.keyb
   await page.keyboard.press("ArrowUp");
   await expect(options.first()).toHaveAttribute("aria-selected", "true");
 
-  // The first result is the feature/search branch: Enter selects its tip.
+  // The first result is the feature/search branch: Enter selects the branch.
   await page.keyboard.press("Enter");
   await expect(palette(page)).toBeHidden();
   await expect.poll(() => app.state((s) => s.selectedBranchId)).toBe("live:feature/search");

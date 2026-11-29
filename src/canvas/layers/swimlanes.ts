@@ -17,6 +17,8 @@ const HATCH_STEP = 9;
 
 export interface LaneHover {
   hoveredBranchId: string | null;
+  /** A lane selected as a whole (no commit selected): outlined in the accent. */
+  selectedBranchId?: string | null;
 }
 
 function isGhost(pb: PositionedBranch) {
@@ -71,6 +73,15 @@ export function drawSwimlanes(lc: LayerContext, hover: LaneHover) {
     if (ghost) ctx.setLineDash([4 * px, 3 * px]);
     ctx.stroke();
     ctx.setLineDash([]);
+
+    // The selected lane: an accent frame just outside the body ("you are here").
+    if (hover.selectedBranchId === pb.branch.id) {
+      const gap = 2.5 * px;
+      roundRect(ctx, x - gap, y - gap, w + 2 * gap, h + 2 * gap, RADIUS + gap);
+      ctx.lineWidth = 1.75 * px;
+      ctx.strokeStyle = theme.accent;
+      ctx.stroke();
+    }
 
     // Left anchor cap (constant 3 screen px)
     const capW = Math.min(CAP_PX * px, w / 2);

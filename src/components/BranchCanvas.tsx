@@ -74,6 +74,15 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   const zoomPercent = useGitMapStore((s) => s.zoomPercent);
   const setZoomPercent = useGitMapStore((s) => s.setZoomPercent);
   const selectCommit = useGitMapStore((s) => s.selectCommit);
+  const selectBranch = useGitMapStore((s) => s.selectBranch);
+  const openBranchReview = useGitMapStore((s) => s.openBranchReview);
+  const selectedBranchId = useGitMapStore((s) => s.selectedBranchId);
+  // A lane selected as a whole: no commit selected, the branch is.
+  const wholeBranchId = selectedCommitSha ? null : selectedBranchId;
+  const branchReview = useGitMapStore((s) =>
+    wholeBranchId ? (s.branchReviews[wholeBranchId] ?? null) : null,
+  );
+  const focusBranchNonce = useGitMapStore((s) => s.focusBranchNonce);
   const toggleBranchExpanded = useGitMapStore((s) => s.toggleBranchExpanded);
   const copy = useGitMapStore((s) => s.copy);
   const consumeRestoredViewport = useGitMapStore((s) => s.consumeRestoredViewport);
@@ -102,7 +111,8 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   >(null);
   const [isDragging, setIsDragging] = useState(false);
   const [minimapDrag, setMinimapDrag] = useState(false);
-  const spotlight = useSpotlightTransition(lineage);
+  // The spotlight follows the selection: a commit's lineage, or a whole branch's relatives.
+  const spotlight = useSpotlightTransition(selectedCommitSha ? lineage : branchReview);
   // Bumped once the bundled faces are ready: canvas text never re-renders on its own when a
   // webfont arrives, so the first frames would otherwise keep the fallback face.
   const [fontEpoch, setFontEpoch] = useState(0);
@@ -152,6 +162,8 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   // Keep the selected commit on screen while they do, provided it was on screen before.
   const selectedPointRef = useRef<{ x: number; y: number } | null>(null);
   const worldBoundsRef = useRef<typeof scene.worldBounds | null>(null);
+  // The lane of a branch selected as a whole, kept on screen like a selected commit.
+  const selectedLaneRef = useRef<typeof scene.worldBounds | null>(null);
   // True from a repository opening until the user moves the map: panels that slide in or out
   // meanwhile (the branch index appears with the first repository) re-run the opening view.
   const autoViewRef = useRef(false);
@@ -159,6 +171,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   selectedPointRef.current = selectedCommitSha
     ? (scene.commitBySha.get(selectedCommitSha) ?? null)
     : null;
+  selectedLaneRef.current = wholeBranchId ? (scene.branchById.get(wholeBranchId)?.rect ?? null) : null;
   const prevSizeRef = useRef(size);
   useEffect(() => {
     const prev = prevSizeRef.current;
@@ -166,7 +179,21 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     if (prev.width === size.width && prev.height === size.height) return;
     const p = selectedPointRef.current;
     const world = worldBoundsRef.current;
-    if (p) autoViewRef.current = false;
+    const lane = selectedLaneRef.current;
+    if (p || lane) autoViewRef.current = false;
+    if (!p && lane) {
+      // A selected lane that was on screen stays on screen: re-centred, or fitted when it no
+      // longer fits at the current zoom.
+      setVp((cur) => {
+        if (!rectInView(cur, lane, prev.width, prev.height)) return cur;
+        if (rectInView(cur, lane, size.width, size.height)) return cur;
+        const fit = fitRectInViewport(lane, size.width, size.height, 72);
+        const zoom = Math.min(cur.zoom, fit.zoom);
+        if (zoom !== cur.zoom) setZoomPercent(zoom * 100);
+        return centerOnWorldPoint({ ...cur, zoom }, lane.x + lane.width / 2, lane.y + lane.height / 2, size.width, size.height);
+      });
+      return;
+    }
     if (autoViewRef.current && world) {
       const next = openingView(world, size.width, size.height, 48);
       setVp(next);
@@ -260,7 +287,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     setVp(fitted);
     setZoomPercent(fitted.zoom * 100);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusBranchId]);
+  }, [focusBranchId, focusBranchNonce]);
 
   // Remember where the user left the map, once it has settled after they moved it.
   useEffect(() => {
@@ -285,6 +312,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
         labelSink,
         theme,
         selectedCommitSha,
+        selectedBranchId: wholeBranchId,
         hoveredCommitSha,
         hoveredBranchId,
         lineage: spotlight.lineage,
@@ -374,6 +402,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     scene,
     theme,
     selectedCommitSha,
+    wholeBranchId,
     hoveredCommitSha,
     hoveredBranchId,
     spotlight.lineage,
@@ -554,7 +583,14 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
       }
     }
 
-    // Clicking empty space clears spotlight
+    // Clicking a lane (its body or its name) selects the branch as a whole.
+    const hitB = hitTestBranch(scene, world.x, world.y);
+    if (hitB) {
+      void selectBranch(hitB.branch.id);
+      return;
+    }
+
+    // Clicking empty space clears the selection.
     void selectCommit(null);
   };
 
@@ -601,6 +637,10 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
       );
     }
     if (branch) {
+      if (commit || wholeBranchId !== branch.id) {
+        items.push({ label: "Select branch", onSelect: () => void selectBranch(branch.id) });
+      }
+      items.push({ label: "Review branch", hint: "R", onSelect: () => openBranchReview(branch.id) });
       items.push({ label: "Copy branch name", onSelect: () => void copy(branch.display_name, "branch name") });
       items.push({ label: "Fit this lane", hint: "double-click", onSelect: () => fitLane(branch.id) });
       if (branch.fork_commit_sha) {
@@ -688,6 +728,14 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
         return;
       }
       if (!graph) return;
+      // R: review the selected branch, or the lane of the selected commit.
+      if ((e.key === "r" || e.key === "R") && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (selectedBranchId) {
+          e.preventDefault();
+          openBranchReview(selectedBranchId);
+        }
+        return;
+      }
       const NAV = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "Enter"];
       if (!NAV.includes(e.key) || e.metaKey || e.ctrlKey || e.altKey) return;
 
@@ -700,6 +748,17 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
         if (pc) setVp((prev) => keepPointInView(prev, pc.x, pc.y, size.width, size.height, 72));
       };
 
+      if (!selectedCommitSha && selectedBranchId) {
+        // A whole branch is selected: step into it, at its newest commit (Home: its oldest).
+        const lane = graph.branches.find((b) => b.id === selectedBranchId);
+        const shas = lane?.commit_shas ?? [];
+        if (shas.length === 0) return;
+        if (e.key === "Home" || e.key === "ArrowLeft") go(shas[0]);
+        else if (e.key === "End" || e.key === "ArrowRight" || e.key === "Enter") go(shas[shas.length - 1]);
+        else if (e.key === "ArrowUp" && lane?.fork_commit_sha) go(lane.fork_commit_sha);
+        else if (e.key === "ArrowDown" && lane?.direct_merge_commit_sha) go(lane.direct_merge_commit_sha);
+        return;
+      }
       if (!selectedCommitSha) {
         // Nothing selected yet: start from the commit nearest the middle of the view.
         if (e.key === "Enter" || e.key.startsWith("Arrow")) {
@@ -735,26 +794,35 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     selectedCommitSha,
+    selectedBranchId,
     graph,
     scene,
     vp,
     size.width,
     size.height,
     selectCommit,
+    openBranchReview,
     fitAll,
   ]);
 
   const hintId = useId();
   // Read out the selection for screen readers: the map itself is pixels.
   const announcement = useMemo(() => {
-    if (!selectedCommitSha || !graph) return "";
+    if (!graph) return "";
+    if (!selectedCommitSha && selectedBranchId) {
+      const b = graph.branches.find((x) => x.id === selectedBranchId);
+      if (!b) return "";
+      const total = branchReview?.total_commits ?? b.commit_shas.length;
+      return `Selected branch ${b.display_name} (${branchStatusLabel(b.status)}), ${total} commit${total === 1 ? "" : "s"}. Press R to review it.`;
+    }
+    if (!selectedCommitSha) return "";
     const c = graph.commits.find((x) => x.sha === selectedCommitSha);
     if (!c) return "";
     const b = graph.branches.find((x) => x.id === c.owning_branch_id);
     const pos = b ? `, commit ${b.commit_shas.indexOf(c.sha) + 1} of ${b.commit_shas.length}` : "";
     const lane = b ? ` On ${b.display_name} (${branchStatusLabel(b.status)})${pos}.` : "";
     return `Selected ${c.summary}, ${c.short_sha} by ${c.author}, ${formatDate(c.timestamp)}.${lane}`;
-  }, [selectedCommitSha, graph]);
+  }, [selectedCommitSha, selectedBranchId, branchReview, graph]);
 
   // The hover card shows at once for a commit; for a lane body only after the pointer rests,
   // so sweeping across the map doesn't flash cards.
@@ -838,13 +906,26 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
         onDoubleClick={handleDoubleClick}
         onContextMenu={handleContextMenu}
         onKeyDown={(e) => {
-          // Shift+F10 or the context-menu key: the menu for the selected commit.
-          if (!(e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) || !selectedCommitSha) return;
-          const pc = scene.commitBySha.get(selectedCommitSha);
-          if (!pc) return;
-          e.preventDefault();
-          const p = worldToScreen(vp, pc.x, pc.y);
-          setMenu({ x: p.x, y: p.y, sha: pc.commit.sha, branchId: pc.commit.owning_branch_id });
+          // Shift+F10 or the context-menu key: the menu for the selected commit or lane.
+          if (!(e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) return;
+          if (selectedCommitSha) {
+            const pc = scene.commitBySha.get(selectedCommitSha);
+            if (!pc) return;
+            e.preventDefault();
+            const p = worldToScreen(vp, pc.x, pc.y);
+            setMenu({ x: p.x, y: p.y, sha: pc.commit.sha, branchId: pc.commit.owning_branch_id });
+          } else if (wholeBranchId) {
+            const pb = scene.branchById.get(wholeBranchId);
+            if (!pb) return;
+            e.preventDefault();
+            const p = worldToScreen(vp, pb.rect.x + 24, pb.rect.y + pb.rect.height / 2);
+            setMenu({
+              x: Math.max(8, Math.min(size.width - 8, p.x)),
+              y: Math.max(RULER_HEIGHT, Math.min(size.height - 8, p.y)),
+              sha: null,
+              branchId: wholeBranchId,
+            });
+          }
         }}
         tabIndex={0}
         role="application"
@@ -861,9 +942,10 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
       />
 
       <p id={hintId} className="sr-only">
-        Arrow keys move between commits: left and right along a lane, up to where the lane was
-        forked, down to where it was merged. Home and End jump to the lane's first and last
-        commit. F fits the map, Escape clears the selection.
+        Click a lane to select the branch, or a commit to select it. Arrow keys move between
+        commits: left and right along a lane, up to where the lane was forked, down to where it
+        was merged. Home and End jump to the lane's first and last commit. R reviews the selected
+        branch. F fits the map, Escape clears the selection.
       </p>
       <div aria-live="polite" aria-atomic="true" className="sr-only" data-testid="map-announcer">
         {announcement}

@@ -24,15 +24,18 @@ test("filters the branch index and clears with Escape", covers("sidebar.filter")
   expect(await app.selectedSha()).toBe(selected);
 });
 
-test("selecting a branch selects its tip and flies to it", covers("sidebar.select-branch"), async ({ app, page }) => {
+test("selecting a branch inspects it and flies to it", covers("sidebar.select-branch"), async ({ app, page }) => {
   await app.open(FIXTURES.showcase);
   const row = index(page).getByRole("button", { name: /^feature\/dashboard/ });
   await row.click();
   await expect(row).toHaveAttribute("aria-current", "true");
-  const tip = await app.sha("Style the widgets");
-  await expect.poll(() => app.selectedSha()).toBe(tip);
-  await expect(app.spotlight.getByRole("heading", { name: "Style the widgets" })).toBeVisible();
+  await expect.poll(() => app.state((s) => s.selectedBranchId)).toBe("live:feature/dashboard");
+  // The branch as a whole is selected, not one of its commits.
+  expect(await app.selectedSha()).toBeNull();
+  const inspector = page.locator('aside[aria-label="Branch inspector"]');
+  await expect(inspector.getByRole("heading", { name: "feature/dashboard" })).toBeVisible();
   await app.still();
+  const tip = await app.sha("Style the widgets");
   const p = await app.commitPoint(tip);
   const box = (await app.canvas.boundingBox())!;
   expect(p.x).toBeGreaterThan(box.x);

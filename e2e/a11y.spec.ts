@@ -40,6 +40,24 @@ for (const theme of ["dark", "light"] as const) {
       await audit(page, "open error");
     });
 
+    test("branch inspector and review", async ({ app, page }) => {
+      await app.open(FIXTURES.showcase);
+      const p = await app.lanePoint("live:feature/search");
+      await page.mouse.click(p.x, p.y);
+      await expect(page.locator('aside[aria-label="Branch inspector"]')).toContainText("Latest commits");
+      await audit(page, "branch inspector");
+      await page.keyboard.press("r");
+      const review = page.getByRole("dialog", { name: "feature/search" });
+      await expect(review.getByRole("list", { name: "Branch story" })).toBeVisible();
+      await audit(page, "review overview");
+      await review.getByRole("tab", { name: /Commits/ }).click();
+      await review.getByRole("article").getByRole("button", { name: /search\.ts/ }).click();
+      await audit(page, "review commits");
+      await review.getByRole("tab", { name: "Changes" }).click();
+      await expect(review.getByTestId("compare-base")).toBeVisible();
+      await audit(page, "review changes");
+    });
+
     test("map, index and spotlight", async ({ app, page }) => {
       await app.open(FIXTURES.showcase);
       await app.clickCommit(await app.sha("Validate the user name"));

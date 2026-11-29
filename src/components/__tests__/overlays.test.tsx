@@ -52,7 +52,7 @@ describe("CommandPalette", () => {
     expect(screen.getAllByRole("option")[1]).toHaveAttribute("aria-selected", "true");
     expect(input).toHaveAttribute("aria-activedescendant", screen.getAllByRole("option")[1].id);
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(selectBranch).toHaveBeenCalledWith("b1");
+    expect(selectBranch).toHaveBeenCalledWith("b1", { fit: true });
     expect(useGitMapStore.getState().isPaletteOpen).toBe(false);
   });
 

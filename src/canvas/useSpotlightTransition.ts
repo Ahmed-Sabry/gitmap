@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { LineageInfo } from "../types/gitmap";
+import type { Highlight } from "../types/gitmap";
 
 export const SPOTLIGHT_MS = 150;
 
@@ -18,10 +18,10 @@ function prefersReducedMotion(): boolean {
  * to another swaps immediately at full strength.
  */
 export function useSpotlightTransition(
-  lineage: LineageInfo | null,
+  lineage: Highlight | null,
   durationMs = SPOTLIGHT_MS,
-): { lineage: LineageInfo | null; progress: number } {
-  const [shown, setShown] = useState<LineageInfo | null>(lineage);
+): { lineage: Highlight | null; progress: number } {
+  const [shown, setShown] = useState<Highlight | null>(lineage);
   const [progress, setProgress] = useState(lineage ? 1 : 0);
   const progressRef = useRef(progress);
 

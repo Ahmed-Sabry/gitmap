@@ -1,6 +1,6 @@
 # Branch selection, Branch inspector and Branch Review
 
-Status: design, implemented in the same change. Extends PRD FR-2 (canvas) and FR-3 (spotlight).
+Status: implemented. Extends PRD FR-2 (canvas) and FR-3 (spotlight).
 
 ## 1. Problem
 
@@ -66,8 +66,8 @@ The selected lane gets an accent outline (Signal Vermilion is reserved for "you 
 │ Reconstructed · PR #42 · origin/feature/…       │
 │ [ Review branch  R ]                            │
 ├─────────────────────────────────────────────────┤
-│  6 commits   2 authors   12 files   +340 −52    │
-│  Mar 3 – Mar 9, 2026 (6 days)                   │
+│ [6 commits] [2 authors] [2 merged in] [1 taken] │
+│  Mar 3 – Mar 9, 2026 · mostly Ada               │
 ├─────────────────────────────────────────────────┤
 │ ○ TAKEN FROM   main @ a1b2c3d · Mar 3 [Locate]  │
 │ ◉ THIS BRANCH  6 commits                        │
@@ -92,9 +92,11 @@ merge = merge target, small ring = reached), so a branch reads the same as a com
 
 ### 3.4 Branch Review (full window)
 
-Opens over the map area (toolbar stays; the map, sidebar and inspector are covered), so the
-user focuses on one branch only. `Esc` or "Back to map" closes it and returns to the branch
-selection on the map. It has a header and three tabs.
+Opens over the map area (toolbar stays; the map, sidebar and inspector are covered and inert),
+so the user focuses on one branch only. `Esc` or "Back to map" closes it and leaves the map
+selection as it was; "Show on map" closes it and selects and fits the branch. Choosing a
+search result also closes it. A related branch's name inside the review opens that branch's
+review. It has a header and three tabs.
 
 ```
 ┌ ← Back to map   feature/dashboard  ● Merged · Reconstructed     [Show on map] ┐
@@ -108,9 +110,11 @@ selection on the map. It has a header and three tabs.
 2. *Focused diagram*: an SVG "subway strip" of this branch only. Its commits are evenly
    spaced stations on one horizontal line; the lane it was taken from runs above with the
    fork curve down into the first commit; merges out curve up from the source tip into the
-   target lane; merges in arrive from below at their merge commit, labelled with the source
-   branch; branches taken from it curve down from their fork commit, labelled. Clicking a
-   station opens that commit in the Commits tab.
+   target lane; syncs from the lane above arrive from it (dashed); merges in arrive from below
+   at their merge commit, labelled with the source branch; branches taken from it, and lanes
+   it was synced into (a trunk keeping features up to date), leave downwards, labelled. Labels
+   are packed into rows so they never overlap. Stations are spaced to fill the available
+   width. Clicking a station opens that commit in the Commits tab.
 3. *Story*: a chronological, plain-language timeline of everything that happened to the
    branch: "Taken from main at a1b2c3d", "3 commits by Ada", "fix/typo merged in",
    "main synced in", "feature/x taken from it", "Merged into main by Bob",
@@ -131,11 +135,14 @@ unified diffs (same renderer as the spotlight). The header states the base in wo
 
 `useGitMapStore` keeps `selectedCommitSha` and `selectedBranchId` and adds:
 
-- `branchReview: BranchReview | null`: the loaded branch payload for `selectedBranchId`
-  (used by both the inspector and the review; cached per branch id until the graph reloads).
-- `branchChanges: BranchChanges | null` and `branchFileDiffs`: loaded lazily by the
-  Changes tab / inspector stats.
+- `branchReviews: Record<branchId, BranchReview>`: loaded branch payloads, shared by the
+  inspector, the review and the map spotlight; cleared when the graph reloads, the trunk
+  patterns change or another repository opens (not when the time window changes: a review
+  covers the whole history).
+- `branchChanges` and `branchFileDiffs`: loaded lazily by the Changes tab.
 - `reviewBranchId: string | null`: the Branch Review overlay is open for this branch.
+- `fetchCommit` / `fetchFileDiff`: commit details and diffs for the review's Commits tab,
+  without touching the map's selection.
 - `history` entries become `{ kind: "commit", sha } | { kind: "branch", id }`.
 
 Invariants:

@@ -1,4 +1,4 @@
-import type { LineageInfo } from "../types/gitmap";
+import type { Highlight } from "../types/gitmap";
 import { drawCommits } from "./layers/commits";
 import { drawConnectors } from "./layers/connectors";
 import { drawGrid } from "./layers/grid";
@@ -24,7 +24,10 @@ export interface RenderOptions {
   selectedCommitSha: string | null;
   hoveredCommitSha: string | null;
   hoveredBranchId: string | null;
-  lineage: LineageInfo | null;
+  /** A lane selected as a whole, without a commit. */
+  selectedBranchId?: string | null;
+  /** What the spotlight highlights: a commit's lineage or a selected branch's relatives. */
+  lineage: Highlight | null;
   /**
    * How far the lineage spotlight has eased in, 0..1. Defaults to fully on whenever `lineage`
    * is set; the canvas animates it (and keeps the outgoing lineage) for smooth transitions.
@@ -77,7 +80,10 @@ export function renderScene(
   };
 
   drawGrid(lc);
-  drawSwimlanes(lc, { hoveredBranchId: opts.hoveredBranchId });
+  drawSwimlanes(lc, {
+    hoveredBranchId: opts.hoveredBranchId,
+    selectedBranchId: opts.selectedBranchId ?? null,
+  });
   drawConnectors(lc);
   drawCommits(lc, {
     selectedCommitSha: opts.selectedCommitSha,

@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { load } from "@tauri-apps/plugin-store";
 import { create } from "zustand";
 import type {
+  BranchChanges,
+  BranchReview,
   ChangedFile,
   CommitDetails,
   DeclutterFilters,
@@ -34,6 +36,41 @@ const DEFAULT_FILTERS: DeclutterFilters = {
 };
 /** Selections remembered for back/forward. */
 const HISTORY_LIMIT = 100;
+
+/** One step of back/forward: a commit, or a branch selected as a whole. */
+export type HistoryEntry = { kind: "commit"; sha: string } | { kind: "branch"; id: string };
+
+const sameEntry = (a: HistoryEntry | undefined, b: HistoryEntry) =>
+  !!a &&
+  (a.kind === "commit" && b.kind === "commit"
+    ? a.sha === b.sha
+    : a.kind === "branch" && b.kind === "branch" && a.id === b.id);
+
+/** Data cleared whenever the selection moves to something else. */
+const NO_COMMIT: {
+  selectedCommitSha: null;
+  lineage: null;
+  commitDetails: null;
+  changedFiles: ChangedFile[];
+  fileDiffs: Record<string, FileDiff>;
+} = {
+  selectedCommitSha: null,
+  lineage: null,
+  commitDetails: null,
+  changedFiles: [],
+  fileDiffs: {},
+};
+
+/** Branch review data is per repository and trunk configuration, not per time window. */
+const NO_BRANCH_DATA: {
+  branchReviews: Record<string, BranchReview>;
+  branchChanges: Record<string, BranchChanges>;
+  branchFileDiffs: Record<string, FileDiff>;
+} = {
+  branchReviews: {},
+  branchChanges: {},
+  branchFileDiffs: {},
+};
 
 async function readRecentRepos(): Promise<RecentRepo[]> {
   try {
@@ -186,6 +223,8 @@ interface GitMapState {
   /** Bumped by every focusOnCommit, so focusing the same commit again still moves the map. */
   focusNonce: number;
   focusBranchId: string | null;
+  /** Bumped by every focusOnBranch, so fitting the same lane again still moves the map. */
+  focusBranchNonce: number;
   fitRequestNonce: number;
   searchQuery: string;
   searchHits: SearchHit[];
@@ -219,12 +258,37 @@ interface GitMapState {
   refreshCurrentRepo: () => Promise<void>;
   setTimeWindow: (window: TimeWindow) => Promise<void>;
   selectCommit: (sha: string | null, opts?: { fromHistory?: boolean }) => Promise<void>;
-  /** Commits selected so far, for back/forward; `historyIndex` is the current one. */
-  history: string[];
+  /** Selections so far (commits and branches), for back/forward; `historyIndex` is the current one. */
+  history: HistoryEntry[];
   historyIndex: number;
   goBack: () => Promise<void>;
   goForward: () => Promise<void>;
-  selectBranch: (branchId: string | null) => Promise<void>;
+  /** Selects history entry `i` again; false when it no longer exists on the map. */
+  restoreHistoryEntry: (i: number) => Promise<boolean>;
+  /**
+   * Selects a branch as a whole (no commit): the inspector shows the branch and the map
+   * spotlights its relatives. `fit` also fits its lane in the view (sidebar, search).
+   */
+  selectBranch: (
+    branchId: string | null,
+    opts?: { fit?: boolean; fromHistory?: boolean },
+  ) => Promise<void>;
+  /** Branch reviews loaded so far, by branch id. */
+  branchReviews: Record<string, BranchReview>;
+  /** Cumulative changes (compare base -> tip) loaded so far, by branch id. */
+  branchChanges: Record<string, BranchChanges>;
+  /** Cumulative diffs, keyed `${branchId}:${path}`. */
+  branchFileDiffs: Record<string, FileDiff>;
+  loadBranchReview: (branchId: string) => Promise<BranchReview | null>;
+  loadBranchChanges: (branchId: string) => Promise<void>;
+  loadBranchFileDiff: (branchId: string, path: string) => Promise<void>;
+  /** The Branch Review workspace is open for this branch. */
+  reviewBranchId: string | null;
+  openBranchReview: (branchId: string) => void;
+  closeBranchReview: () => void;
+  /** A commit's message and files without touching the map's selection (Branch Review). */
+  fetchCommit: (sha: string) => Promise<{ details: CommitDetails; files: ChangedFile[] } | null>;
+  fetchFileDiff: (sha: string, path: string) => Promise<FileDiff | null>;
   focusOnCommit: (sha: string) => Promise<void>;
   focusOnBranch: (branchId: string) => void;
   requestFitGraph: () => void;
@@ -270,6 +334,11 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   history: [],
   historyIndex: -1,
   focusBranchId: null,
+  focusBranchNonce: 0,
+  branchReviews: {},
+  branchChanges: {},
+  branchFileDiffs: {},
+  reviewBranchId: null,
   fitRequestNonce: 0,
   searchQuery: "",
   searchHits: [],
@@ -370,6 +439,8 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
         commitDetails: null,
         changedFiles: [],
         fileDiffs: {},
+        ...NO_BRANCH_DATA,
+        reviewBranchId: null,
         loading: false,
         loadStage: null,
         fitRequestNonce: get().fitRequestNonce + 1,
@@ -391,16 +462,21 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   },
 
   refreshCurrentRepo: async () => {
-    const { summary, timeWindow, selectedCommitSha } = get();
+    const { summary, timeWindow, selectedCommitSha, selectedBranchId, reviewBranchId } = get();
     if (!summary) return;
     try {
       const graph = await fetchGraph({
         repoId: summary.repo_id,
         window: timeWindow,
       });
-      set({ graph });
+      set({ graph, ...NO_BRANCH_DATA });
       if (selectedCommitSha) {
-        await get().selectCommit(selectedCommitSha);
+        await get().selectCommit(selectedCommitSha, { fromHistory: true });
+      } else if (selectedBranchId) {
+        void get().loadBranchReview(selectedBranchId);
+      }
+      if (reviewBranchId && reviewBranchId !== selectedBranchId) {
+        void get().loadBranchReview(reviewBranchId);
       }
     } catch (err) {
       set({ error: err instanceof Error ? err.message : String(err) });
@@ -438,19 +514,15 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
 
   selectCommit: async (sha: string | null, opts?: { fromHistory?: boolean }) => {
     if (!sha) {
-      set({
-        selectedCommitSha: null,
-        lineage: null,
-        commitDetails: null,
-        changedFiles: [],
-        fileDiffs: {},
-      });
+      // Clearing the selection clears it entirely: the branch too.
+      set({ ...NO_COMMIT, selectedBranchId: null });
       return;
     }
     const { summary, graph, history, historyIndex } = get();
     const node = graph?.commits.find((c) => c.sha === sha);
-    if (!opts?.fromHistory && history[historyIndex] !== sha) {
-      const next = [...history.slice(0, historyIndex + 1), sha].slice(-HISTORY_LIMIT);
+    const entry: HistoryEntry = { kind: "commit", sha };
+    if (!opts?.fromHistory && !sameEntry(history[historyIndex], entry)) {
+      const next = [...history.slice(0, historyIndex + 1), entry].slice(-HISTORY_LIMIT);
       set({ history: next, historyIndex: next.length - 1 });
     }
     set({
@@ -480,38 +552,135 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
     }
   },
 
-  selectBranch: async (branchId: string | null) => {
-    set({ selectedBranchId: branchId });
-    if (!branchId) return;
-    const branch = get().graph?.branches.find((b) => b.id === branchId);
-    if (branch && branch.commit_shas.length > 0) {
-      const tipSha = branch.commit_shas[branch.commit_shas.length - 1];
-      set({ focusBranchId: branchId });
-      await get().selectCommit(tipSha);
+  selectBranch: async (branchId, opts) => {
+    if (!branchId) {
+      await get().selectCommit(null);
+      return;
+    }
+    const { graph, history, historyIndex } = get();
+    if (!graph?.branches.some((b) => b.id === branchId)) return;
+    const entry: HistoryEntry = { kind: "branch", id: branchId };
+    if (!opts?.fromHistory && !sameEntry(history[historyIndex], entry)) {
+      const next = [...history.slice(0, historyIndex + 1), entry].slice(-HISTORY_LIMIT);
+      set({ history: next, historyIndex: next.length - 1 });
+    }
+    set({ ...NO_COMMIT, selectedBranchId: branchId });
+    if (opts?.fit) get().focusOnBranch(branchId);
+    await get().loadBranchReview(branchId);
+  },
+
+  loadBranchReview: async (branchId) => {
+    const cached = get().branchReviews[branchId];
+    if (cached) return cached;
+    const { summary } = get();
+    if (!summary) return null;
+    try {
+      const review = await invoke<BranchReview>("get_branch_review", {
+        repoId: summary.repo_id,
+        branchId,
+      });
+      if (get().summary?.repo_id !== summary.repo_id) return null;
+      set({ branchReviews: { ...get().branchReviews, [branchId]: review } });
+      return review;
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+      return null;
+    }
+  },
+
+  loadBranchChanges: async (branchId) => {
+    const { summary, branchChanges } = get();
+    if (!summary || branchChanges[branchId]) return;
+    try {
+      const changes = await invoke<BranchChanges>("get_branch_changes", {
+        repoId: summary.repo_id,
+        branchId,
+      });
+      if (get().summary?.repo_id !== summary.repo_id) return;
+      set({ branchChanges: { ...get().branchChanges, [branchId]: changes } });
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  loadBranchFileDiff: async (branchId, path) => {
+    const { summary, branchFileDiffs } = get();
+    const key = `${branchId}:${path}`;
+    if (!summary || branchFileDiffs[key]) return;
+    try {
+      const diff = await invoke<FileDiff>("get_branch_file_diff", {
+        repoId: summary.repo_id,
+        branchId,
+        path,
+      });
+      set({ branchFileDiffs: { ...get().branchFileDiffs, [key]: diff } });
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  openBranchReview: (branchId) => {
+    if (!get().graph?.branches.some((b) => b.id === branchId)) return;
+    set({ reviewBranchId: branchId, isPaletteOpen: false });
+    void get().loadBranchReview(branchId);
+  },
+
+  closeBranchReview: () => set({ reviewBranchId: null }),
+
+  fetchCommit: async (sha) => {
+    const { summary } = get();
+    if (!summary) return null;
+    try {
+      const [details, files] = await Promise.all([
+        invoke<CommitDetails>("get_commit_details", { repoId: summary.repo_id, sha }),
+        invoke<ChangedFile[]>("get_changed_files", { repoId: summary.repo_id, sha }),
+      ]);
+      return { details, files };
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+      return null;
+    }
+  },
+
+  fetchFileDiff: async (sha, path) => {
+    const { summary } = get();
+    if (!summary) return null;
+    try {
+      return await invoke<FileDiff>("get_file_diff", { repoId: summary.repo_id, sha, path });
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+      return null;
     }
   },
 
   goBack: async () => {
-    const { history, historyIndex, graph } = get();
-    // Skip commits the current time window no longer shows.
+    const { historyIndex } = get();
     for (let i = historyIndex - 1; i >= 0; i--) {
-      if (graph?.commits.some((c) => c.sha === history[i])) {
-        set({ historyIndex: i, focusCommitSha: history[i], focusNonce: get().focusNonce + 1 });
-        await get().selectCommit(history[i], { fromHistory: true });
-        return;
-      }
+      if (await get().restoreHistoryEntry(i)) return;
     }
   },
 
   goForward: async () => {
-    const { history, historyIndex, graph } = get();
+    const { history, historyIndex } = get();
     for (let i = historyIndex + 1; i < history.length; i++) {
-      if (graph?.commits.some((c) => c.sha === history[i])) {
-        set({ historyIndex: i, focusCommitSha: history[i], focusNonce: get().focusNonce + 1 });
-        await get().selectCommit(history[i], { fromHistory: true });
-        return;
-      }
+      if (await get().restoreHistoryEntry(i)) return;
     }
+  },
+
+  restoreHistoryEntry: async (i) => {
+    const { history, graph } = get();
+    const entry = history[i];
+    // Skip commits the current time window no longer shows, and lanes that are gone.
+    if (entry.kind === "commit") {
+      if (!graph?.commits.some((c) => c.sha === entry.sha)) return false;
+      set({ historyIndex: i, focusCommitSha: entry.sha, focusNonce: get().focusNonce + 1 });
+      await get().selectCommit(entry.sha, { fromHistory: true });
+      return true;
+    }
+    if (!graph?.branches.some((b) => b.id === entry.id)) return false;
+    set({ historyIndex: i });
+    await get().selectBranch(entry.id, { fit: true, fromHistory: true });
+    return true;
   },
 
   focusOnCommit: async (sha: string) => {
@@ -520,7 +689,7 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   },
 
   focusOnBranch: (branchId: string) => {
-    set({ focusBranchId: branchId });
+    set({ focusBranchId: branchId, focusBranchNonce: get().focusBranchNonce + 1 });
   },
 
   requestFitGraph: () => {
@@ -594,6 +763,10 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
       set({
         summary: updatedSummary,
         graph,
+        ...NO_BRANCH_DATA,
+        ...NO_COMMIT,
+        selectedBranchId: null,
+        reviewBranchId: null,
         loading: false,
         loadStage: null,
         isTrunkSettingsOpen: false,
