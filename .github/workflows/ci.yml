@@ -26,3 +26,14 @@ jobs:
       - run: npm test
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: TypeScript bindings are up to date
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          # `cargo test` regenerates src/types/generated from src-tauri/src/models.rs (ts-rs)
+          if [ -n "$(git status --porcelain -- src/types/generated)" ]; then
+            git status --porcelain -- src/types/generated
+            git diff -- src/types/generated
+            echo "::error::Generated TS bindings are stale; run 'cargo test' in src-tauri and commit src/types/generated"
+            exit 1
+          fi

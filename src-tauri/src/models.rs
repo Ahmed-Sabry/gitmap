@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum BranchStatus {
     Trunk,
     Active,
@@ -10,6 +11,7 @@ pub enum BranchStatus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum BranchKind {
     Trunk,
     Live,
@@ -18,6 +20,7 @@ pub enum BranchKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum NameSource {
     Ref,
     MergeMessage,
@@ -25,6 +28,7 @@ pub enum NameSource {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum MergeType {
     None,
     ForwardMerge,
@@ -33,6 +37,7 @@ pub enum MergeType {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct MergeEdge {
     pub id: String,
     pub from_branch_id: String,
@@ -44,6 +49,7 @@ pub struct MergeEdge {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct BranchContainer {
     pub id: String,
     pub display_name: String,
@@ -67,6 +73,7 @@ pub struct BranchContainer {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct CommitNode {
     pub sha: String,
     pub short_sha: String,
@@ -89,6 +96,7 @@ pub struct CommitNode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct RepoSummary {
     pub repo_id: String,
     pub repo_path: String,
@@ -100,6 +108,7 @@ pub struct RepoSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct GraphPayload {
     pub repo_id: String,
     pub repo_path: String,
@@ -116,6 +125,7 @@ pub struct GraphPayload {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TimeWindow {
     Days30,
@@ -126,6 +136,7 @@ pub enum TimeWindow {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct LineageOrigin {
     pub branch_id: String,
     pub branch_name: String,
@@ -136,6 +147,7 @@ pub struct LineageOrigin {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct LineageBranch {
     pub branch_id: String,
     pub branch_name: String,
@@ -146,6 +158,7 @@ pub struct LineageBranch {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct LineageReach {
     pub branch_id: String,
     pub branch_name: String,
@@ -155,6 +168,7 @@ pub struct LineageReach {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct LineageDirectTarget {
     pub branch_id: String,
     pub branch_name: String,
@@ -165,6 +179,7 @@ pub struct LineageDirectTarget {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct LineageDestination {
     pub is_merged: bool,
     pub direct_target: Option<LineageDirectTarget>,
@@ -173,6 +188,7 @@ pub struct LineageDestination {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct LineageInfo {
     pub commit_sha: String,
     pub taken_from: Option<LineageOrigin>,
@@ -184,6 +200,7 @@ pub struct LineageInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct CommitDetails {
     pub sha: String,
     pub short_sha: String,
@@ -201,6 +218,7 @@ pub struct CommitDetails {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum FileChangeStatus {
     Added,
     Modified,
@@ -210,6 +228,7 @@ pub enum FileChangeStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct ChangedFile {
     pub path: String,
     pub old_path: Option<String>,
@@ -219,6 +238,7 @@ pub struct ChangedFile {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum DiffLineKind {
     Context,
     Addition,
@@ -227,6 +247,7 @@ pub enum DiffLineKind {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct DiffLine {
     pub kind: DiffLineKind,
     pub content: String,
@@ -235,6 +256,7 @@ pub struct DiffLine {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct FileDiff {
     pub path: String,
     pub is_binary: bool,
@@ -243,6 +265,7 @@ pub struct FileDiff {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum SearchHitKind {
     Commit,
     Branch,
@@ -252,6 +275,7 @@ pub enum SearchHitKind {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct SearchHit {
     pub kind: SearchHitKind,
     pub id: String,
