@@ -8,6 +8,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { LineageSpotlight } from "./components/LineageSpotlight";
 import { Toolbar } from "./components/Toolbar";
 import { TrunkSettingsModal } from "./components/TrunkSettingsModal";
+import { hasModKey } from "./platform";
 import { useGitMapStore } from "./store/useGitMapStore";
 
 export function App() {
@@ -19,6 +20,8 @@ export function App() {
   const theme = useGitMapStore((s) => s.theme);
   const notice = useGitMapStore((s) => s.notice);
   const clearNotice = useGitMapStore((s) => s.clearNotice);
+  const isSidebarOpen = useGitMapStore((s) => s.isSidebarOpen);
+  const toggleSidebar = useGitMapStore((s) => s.toggleSidebar);
 
   useEffect(() => {
     void loadRecentRepos();
@@ -28,6 +31,18 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  // ⌘B / Ctrl+B collapses the branch index so the map gets the full width.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (hasModKey(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        toggleSidebar();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleSidebar]);
 
   // Listen to live .git watcher events
   useEffect(() => {
@@ -99,7 +114,7 @@ export function App() {
       )}
 
       <div className="flex min-h-0 flex-1">
-        <BranchSidebar />
+        {isSidebarOpen && <BranchSidebar />}
         <BranchCanvas onOpenRepo={handleOpenRepo} />
         <LineageSpotlight />
       </div>
