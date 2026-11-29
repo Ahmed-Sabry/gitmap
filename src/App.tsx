@@ -1,13 +1,16 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect } from "react";
+import { AlertTriangle, Info, X } from "lucide-react";
+import { useCallback, useEffect, type ReactNode } from "react";
 import { BranchCanvas } from "./components/BranchCanvas";
 import { BranchSidebar } from "./components/BranchSidebar";
 import { CommandPalette } from "./components/CommandPalette";
 import { LineageSpotlight } from "./components/LineageSpotlight";
 import { Toolbar } from "./components/Toolbar";
 import { TrunkSettingsModal } from "./components/TrunkSettingsModal";
+import { IconButton } from "./components/ui/IconButton";
+import { cx } from "./components/ui/styles";
 import { hasModKey } from "./platform";
 import { useGitMapStore } from "./store/useGitMapStore";
 
@@ -83,33 +86,19 @@ export function App() {
   }, [clearError, openRepository]);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-ink">
       <Toolbar onOpenRepo={handleOpenRepo} />
 
       {error && (
-        <div className="flex items-center justify-between border-b border-rose-500/40 bg-rose-950/60 px-4 py-2 text-xs text-rose-200">
-          <span>{error}</span>
-          <button
-            type="button"
-            onClick={clearError}
-            className="text-rose-300 underline hover:text-rose-100"
-          >
-            Dismiss
-          </button>
-        </div>
+        <Banner tone="error" onDismiss={clearError}>
+          {error}
+        </Banner>
       )}
 
       {notice && (
-        <div className="flex items-center justify-between border-b border-sky-500/30 bg-sky-950/50 px-4 py-2 text-xs text-sky-200">
-          <span>{notice}</span>
-          <button
-            type="button"
-            onClick={clearNotice}
-            className="text-sky-300 underline hover:text-sky-100"
-          >
-            Dismiss
-          </button>
-        </div>
+        <Banner tone="notice" onDismiss={clearNotice}>
+          {notice}
+        </Banner>
       )}
 
       <div className="flex min-h-0 flex-1">
@@ -120,6 +109,36 @@ export function App() {
 
       <CommandPalette />
       <TrunkSettingsModal />
+    </div>
+  );
+}
+
+/** A slim strip under the toolbar for a failure (`error`) or an explanation (`notice`). */
+function Banner({
+  tone,
+  onDismiss,
+  children,
+}: {
+  tone: "error" | "notice";
+  onDismiss: () => void;
+  children: ReactNode;
+}) {
+  const Icon = tone === "error" ? AlertTriangle : Info;
+  return (
+    <div
+      role={tone === "error" ? "alert" : "status"}
+      className={cx(
+        "flex min-h-8 shrink-0 items-center gap-2.5 border-b py-1 pr-1.5 pl-3 text-[11.5px]",
+        tone === "error"
+          ? "border-diff-del-ink/25 bg-diff-del-bg text-diff-del-ink"
+          : "border-hairline bg-elevated text-ink-secondary",
+      )}
+    >
+      <Icon className={cx("h-3.5 w-3.5 shrink-0", tone === "notice" && "text-ink-muted")} />
+      <span className="min-w-0 flex-1">{children}</span>
+      <IconButton label="Dismiss" size="sm" onClick={onDismiss}>
+        <X />
+      </IconButton>
     </div>
   );
 }
