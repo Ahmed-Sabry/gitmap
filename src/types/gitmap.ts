@@ -1,19 +1,43 @@
-export type BranchStatus =
-  | "Trunk"
-  | "Active"
-  | "Merged"
-  | "MergedAndDeleted"
-  | "Stale";
+// IPC types. Everything the Rust side sends is generated from `src-tauri/src/models.rs` by
+// ts-rs into `./generated` (run `cargo test` in `src-tauri` after changing a model).
+//
+// The graph is the exception: it arrives in a compact, index-based wire format
+// (`WireGraphPayload`) and is expanded by `decodeGraph()` into the SHA-keyed view below,
+// which is what the canvas, store and components work with.
 
-export type BranchKind = "Trunk" | "Live" | "Ghost" | "Detached";
+export type { BranchStatus } from "./generated/BranchStatus";
+export type { BranchKind } from "./generated/BranchKind";
+export type { NameSource } from "./generated/NameSource";
+export type { MergeType } from "./generated/MergeType";
+export type { RepoSummary } from "./generated/RepoSummary";
+export type { TimeWindow } from "./generated/TimeWindow";
+export type { LineageOrigin } from "./generated/LineageOrigin";
+export type { LineageBranch } from "./generated/LineageBranch";
+export type { LineageReach } from "./generated/LineageReach";
+export type { LineageDirectTarget } from "./generated/LineageDirectTarget";
+export type { LineageDestination } from "./generated/LineageDestination";
+export type { LineageInfo } from "./generated/LineageInfo";
+export type { CommitDetails } from "./generated/CommitDetails";
+export type { FileChangeStatus } from "./generated/FileChangeStatus";
+export type { ChangedFile } from "./generated/ChangedFile";
+export type { DiffLineKind } from "./generated/DiffLineKind";
+export type { DiffLine } from "./generated/DiffLine";
+export type { FileDiff } from "./generated/FileDiff";
+export type { SearchHitKind } from "./generated/SearchHitKind";
+export type { SearchHit } from "./generated/SearchHit";
 
-export type NameSource = "Ref" | "MergeMessage" | "Fallback";
+export type { GraphPayload as WireGraphPayload } from "./generated/GraphPayload";
+export type { BranchContainer as WireBranch } from "./generated/BranchContainer";
+export type { CommitNode as WireCommit } from "./generated/CommitNode";
+export type { MergeEdge as WireEdge } from "./generated/MergeEdge";
+export type { Author as WireAuthor } from "./generated/Author";
 
-export type MergeType =
-  | "None"
-  | "ForwardMerge"
-  | "SyncBackMerge"
-  | "SquashInferred";
+import type { BranchKind } from "./generated/BranchKind";
+import type { BranchStatus } from "./generated/BranchStatus";
+import type { MergeType } from "./generated/MergeType";
+import type { NameSource } from "./generated/NameSource";
+
+// ---- Decoded graph view (produced by decodeGraph) -------------------------------------
 
 export interface MergeEdge {
   id: string;
@@ -38,7 +62,9 @@ export interface BranchContainer {
   tip_commit_sha: string;
   direct_merge_commit_sha: string | null;
   target_branch_id: string | null;
+  /** Commits inside the current time window, oldest -> newest */
   commit_shas: string[];
+  /** Edges leaving this branch */
   merge_edges: MergeEdge[];
   swimlane_row: number;
   start_col: number;
@@ -52,9 +78,11 @@ export interface CommitNode {
   short_sha: string;
   author: string;
   author_initials: string;
+  /** Author time (unix seconds) */
   timestamp: number;
   committer_timestamp: number;
   summary: string;
+  /** Parents inside the current time window only */
   parent_shas: string[];
   owning_branch_id: string;
   index_in_branch: number;
@@ -66,16 +94,6 @@ export interface CommitNode {
   tags: string[];
   refs: string[];
   pr_number: number | null;
-}
-
-export interface RepoSummary {
-  repo_id: string;
-  repo_path: string;
-  repo_name: string;
-  head_branch: string | null;
-  total_commits: number;
-  trunk_patterns: string[];
-  branches_count: number;
 }
 
 export interface GraphPayload {
@@ -93,122 +111,7 @@ export interface GraphPayload {
   max_row: number;
 }
 
-export type TimeWindow =
-  | { kind: "days30" }
-  | { kind: "months3" }
-  | { kind: "year1" }
-  | { kind: "all" }
-  | { kind: "custom"; from: number; to: number };
-
-export interface LineageOrigin {
-  branch_id: string;
-  branch_name: string;
-  base_commit_sha: string;
-  base_commit_short_sha: string;
-  base_commit_summary: string;
-  base_commit_timestamp: number;
-}
-
-export interface LineageBranch {
-  branch_id: string;
-  branch_name: string;
-  status: BranchStatus;
-  kind: BranchKind;
-  commit_index: number;
-  total_commits_in_branch: number;
-}
-
-export interface LineageReach {
-  branch_id: string;
-  branch_name: string;
-  via_merge_sha: string;
-  via_merge_short_sha: string;
-  merge_timestamp: number;
-}
-
-export interface LineageDirectTarget {
-  branch_id: string;
-  branch_name: string;
-  merge_commit_sha: string;
-  merge_commit_short_sha: string;
-  merge_timestamp: number;
-  merger: string;
-}
-
-export interface LineageDestination {
-  is_merged: boolean;
-  direct_target: LineageDirectTarget | null;
-  downstream_reach: LineageReach[];
-  containing_tags: string[];
-}
-
-export interface LineageInfo {
-  commit_sha: string;
-  taken_from: LineageOrigin | null;
-  created_in: LineageBranch;
-  merged_into: LineageDestination;
-  highlight_shas: string[];
-  highlight_branch_ids: string[];
-  highlight_edge_ids: string[];
-}
-
-export interface CommitDetails {
-  sha: string;
-  short_sha: string;
-  author_name: string;
-  author_email: string;
-  author_time: number;
-  committer_name: string;
-  committer_time: number;
-  summary: string;
-  body: string;
-  parent_shas: string[];
-  refs: string[];
-  tags: string[];
-  rebased_hint: boolean;
-}
-
-export type FileChangeStatus = "Added" | "Modified" | "Deleted" | "Renamed";
-
-export interface ChangedFile {
-  path: string;
-  old_path: string | null;
-  status: FileChangeStatus;
-  additions: number;
-  deletions: number;
-}
-
-export type DiffLineKind =
-  | "Context"
-  | "Addition"
-  | "Deletion"
-  | "HunkHeader";
-
-export interface DiffLine {
-  kind: DiffLineKind;
-  content: string;
-  old_line: number | null;
-  new_line: number | null;
-}
-
-export interface FileDiff {
-  path: string;
-  is_binary: boolean;
-  truncated: boolean;
-  lines: DiffLine[];
-}
-
-export type SearchHitKind = "Commit" | "Branch" | "Tag" | "Author" | "Pr";
-
-export interface SearchHit {
-  kind: SearchHitKind;
-  id: string;
-  title: string;
-  subtitle: string;
-  sha: string | null;
-  branch_id: string | null;
-  score: number;
-}
+// ---- Frontend-only state ---------------------------------------------------------------
 
 export interface RecentRepo {
   path: string;

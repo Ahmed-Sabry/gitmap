@@ -12,7 +12,17 @@ import type {
   RepoSummary,
   SearchHit,
   TimeWindow,
+  WireGraphPayload,
 } from "../types/gitmap";
+import { decodeGraph } from "../types/decodeGraph";
+
+/** Fetches the compact graph payload and expands it into the UI's SHA-keyed view. */
+async function fetchGraph(args: {
+  repoId: string;
+  window: TimeWindow;
+}): Promise<GraphPayload> {
+  return decodeGraph(await invoke<WireGraphPayload>("get_graph", args));
+}
 
 const STORE_FILE = "gitmap-settings.json";
 
@@ -150,7 +160,7 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
         path,
         trunkPatterns: savedPatterns,
       });
-      const graph = await invoke<GraphPayload>("get_graph", {
+      const graph = await fetchGraph({
         repoId: summary.repo_id,
         window: get().timeWindow,
       });
@@ -190,7 +200,7 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
     const { summary, timeWindow, selectedCommitSha } = get();
     if (!summary) return;
     try {
-      const graph = await invoke<GraphPayload>("get_graph", {
+      const graph = await fetchGraph({
         repoId: summary.repo_id,
         window: timeWindow,
       });
@@ -209,7 +219,7 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
     if (!summary) return;
     set({ loading: true });
     try {
-      const graph = await invoke<GraphPayload>("get_graph", {
+      const graph = await fetchGraph({
         repoId: summary.repo_id,
         window,
       });
@@ -349,7 +359,7 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
         repoId: summary.repo_id,
         patterns,
       });
-      const graph = await invoke<GraphPayload>("get_graph", {
+      const graph = await fetchGraph({
         repoId: updatedSummary.repo_id,
         window: timeWindow,
       });

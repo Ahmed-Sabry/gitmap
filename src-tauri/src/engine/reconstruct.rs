@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashSet, VecDeque};
 
 use crate::engine::loader::CommitArena;
 use crate::engine::naming::recover_branch_name;
@@ -14,6 +14,9 @@ pub struct InternalEdge {
     pub merge_commit_idx: u32,
     pub merge_type: MergeType,
     pub is_inferred: bool,
+    /// The merge brought a branch's own remote work back into it (`git pull` without rebase),
+    /// so it is a sync, not an integration of another branch.
+    pub same_branch: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +67,191 @@ fn walk_first_parent_unclaimed(
 
     chain.reverse(); // oldest -> newest
     (chain, stopped_at)
+}
+
+/// Worklist that scans each container's merge commits (oldest -> newest) and turns
+/// unclaimed P2..Pn chains into ghost branches, extending an existing ghost when the
+/// chain continues a ghost of the same recovered name.
+struct GhostBuilder {
+    worklist: VecDeque<usize>,
+    in_worklist: Vec<bool>,
+    processed_up_to: Vec<usize>,
+    remote_refs: HashSet<String>,
+}
+
+/// True if `name` (recovered from a merge message) names `container` itself, either directly
+/// or as the remote-tracking twin of one of its refs (`origin/main` for `main`).
+fn names_container(name: &str, container: &InternalContainer, remote_refs: &HashSet<String>) -> bool {
+    container.display_name == name
+        || container.refs.iter().any(|r| {
+            r == name
+                || (remote_refs.contains(r)
+                    && r.split_once('/').is_some_and(|(_, short)| short == name))
+        })
+}
+
+impl GhostBuilder {
+    fn new(initial_containers: usize, arena: &CommitArena) -> Self {
+        Self {
+            worklist: (0..initial_containers).collect(),
+            in_worklist: vec![true; initial_containers],
+            processed_up_to: vec![0; initial_containers],
+            remote_refs: arena
+                .refs
+                .remote_branches
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect(),
+        }
+    }
+
+    /// Registers a container created outside the builder and queues it.
+    fn enqueue_new(&mut self, c_idx: usize) {
+        debug_assert_eq!(c_idx, self.in_worklist.len());
+        self.worklist.push_back(c_idx);
+        self.in_worklist.push(true);
+        self.processed_up_to.push(0);
+    }
+
+    fn requeue(&mut self, c_idx: usize) {
+        if !self.in_worklist[c_idx] {
+            self.worklist.push_back(c_idx);
+            self.in_worklist[c_idx] = true;
+        }
+    }
+
+    fn drain(
+        &mut self,
+        arena: &CommitArena,
+        owner: &mut [Option<usize>],
+        containers: &mut Vec<InternalContainer>,
+        edges: &mut Vec<InternalEdge>,
+    ) {
+        while let Some(c_idx) = self.worklist.pop_front() {
+            self.in_worklist[c_idx] = false;
+            let start = self.processed_up_to[c_idx];
+            let commits_snapshot: Vec<u32> = containers[c_idx].commit_indices[start..].to_vec();
+            self.processed_up_to[c_idx] = containers[c_idx].commit_indices.len();
+
+            for m_idx in commits_snapshot {
+                let parents = &arena.commits[m_idx as usize].parents;
+                if parents.len() < 2 {
+                    continue;
+                }
+                for &pk_idx in &parents[1..] {
+                    self.process_merge_parent(arena, owner, containers, edges, c_idx, m_idx, pk_idx);
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn process_merge_parent(
+        &mut self,
+        arena: &CommitArena,
+        owner: &mut [Option<usize>],
+        containers: &mut Vec<InternalContainer>,
+        edges: &mut Vec<InternalEdge>,
+        c_idx: usize,
+        m_idx: u32,
+        pk_idx: u32,
+    ) {
+        // Ids are built from commit SHAs so they stay the same across reloads.
+        let edge = |from_container: usize, same_branch: bool| InternalEdge {
+            id: format!(
+                "edge:{}:{}",
+                arena.commits[m_idx as usize].sha, arena.commits[pk_idx as usize].sha
+            ),
+            from_container,
+            to_container: c_idx,
+            source_tip_idx: pk_idx,
+            merge_commit_idx: m_idx,
+            merge_type: MergeType::ForwardMerge,
+            is_inferred: false,
+            same_branch,
+        };
+
+        if let Some(pk_owner) = owner[pk_idx as usize] {
+            if pk_owner != c_idx {
+                edges.push(edge(pk_owner, false));
+                if containers[pk_owner].direct_merge_commit_idx.is_none()
+                    && containers[pk_owner].kind != BranchKind::Trunk
+                {
+                    containers[pk_owner].direct_merge_commit_idx = Some(m_idx);
+                    containers[pk_owner].target_container = Some(c_idx);
+                }
+            }
+            return;
+        }
+
+        // Unclaimed P2..Pn -> Ghost branch
+        let (chain, fork_idx) = walk_first_parent_unclaimed(arena, pk_idx, owner);
+        if chain.is_empty() {
+            return;
+        }
+
+        let merge_commit = &arena.commits[m_idx as usize];
+        let merge_msg = merge_commit
+            .full_message
+            .as_deref()
+            .unwrap_or(&merge_commit.summary);
+        let recovered = recover_branch_name(merge_msg, &arena.commits[pk_idx as usize].sha);
+
+        // "Merge branch 'main' of github.com:org/repo" into main: the P2 side is the same
+        // branch's remote work, not a separate (deleted) branch.
+        let same_branch = recovered.source == NameSource::MergeMessage
+            && names_container(&recovered.name, &containers[c_idx], &self.remote_refs);
+        let display_name = if same_branch {
+            format!("{} (pulled)", recovered.name)
+        } else {
+            recovered.name
+        };
+
+        // Continue an existing ghost branch with the same name (branch merged repeatedly)
+        if let Some(f_idx) = fork_idx
+            && let Some(f_owner) = owner[f_idx as usize]
+            && containers[f_owner].kind == BranchKind::Ghost
+            && containers[f_owner].tip_commit_idx == f_idx
+            && containers[f_owner].display_name == display_name
+        {
+            for &idx in &chain {
+                owner[idx as usize] = Some(f_owner);
+            }
+            let ghost = &mut containers[f_owner];
+            ghost.commit_indices.extend(chain);
+            ghost.tip_commit_idx = pk_idx;
+            ghost.direct_merge_commit_idx = Some(m_idx);
+            ghost.target_container = Some(c_idx);
+            edges.push(edge(f_owner, same_branch));
+            self.requeue(f_owner);
+            return;
+        }
+
+        let g_idx = containers.len();
+        for &idx in &chain {
+            owner[idx as usize] = Some(g_idx);
+        }
+        let parent_container = fork_idx.and_then(|f| owner[f as usize]);
+        containers.push(InternalContainer {
+            // The first merged tip uniquely identifies the ghost (each commit has one owner)
+            id: format!("ghost:{}", arena.commits[pk_idx as usize].sha),
+            display_name,
+            kind: BranchKind::Ghost,
+            status: BranchStatus::MergedAndDeleted,
+            name_source: recovered.source,
+            refs: Vec::new(),
+            pr_number: recovered.pr_number,
+            parent_container,
+            fork_commit_idx: fork_idx,
+            tip_commit_idx: pk_idx,
+            direct_merge_commit_idx: Some(m_idx),
+            target_container: Some(c_idx),
+            commit_indices: chain,
+            target_hint: recovered.target_hint,
+        });
+        edges.push(edge(g_idx, same_branch));
+        self.enqueue_new(g_idx);
+    }
 }
 
 pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> ReconstructedGraph {
@@ -153,129 +341,14 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
         });
     }
 
-    // 3. Ghost branch reconstruction worklist
-    let mut worklist: VecDeque<usize> = (0..containers.len()).collect();
-    let mut in_worklist: Vec<bool> = vec![true; containers.len()];
-    let mut processed_up_to: Vec<usize> = vec![0; containers.len()];
-    let mut ghost_seq = 0usize;
+    // 3. Ghost branch reconstruction: follow P2..Pn of every merge on every container
+    let mut ghosts = GhostBuilder::new(containers.len(), arena);
+    ghosts.drain(arena, &mut owner, &mut containers, &mut edges);
 
-    while let Some(c_idx) = worklist.pop_front() {
-        in_worklist[c_idx] = false;
-        let start = processed_up_to[c_idx];
-        let commits_snapshot: Vec<u32> = containers[c_idx].commit_indices[start..].to_vec();
-        processed_up_to[c_idx] = containers[c_idx].commit_indices.len();
-
-        for m_idx in commits_snapshot {
-            let parents = &arena.commits[m_idx as usize].parents;
-            if parents.len() < 2 {
-                continue;
-            }
-            for &pk_idx in &parents[1..] {
-                if let Some(pk_owner) = owner[pk_idx as usize] {
-                    if pk_owner != c_idx {
-                        let edge_id = format!("edge:{m_idx}:{pk_idx}");
-                        edges.push(InternalEdge {
-                            id: edge_id,
-                            from_container: pk_owner,
-                            to_container: c_idx,
-                            source_tip_idx: pk_idx,
-                            merge_commit_idx: m_idx,
-                            merge_type: MergeType::ForwardMerge,
-                            is_inferred: false,
-                        });
-                        if containers[pk_owner].direct_merge_commit_idx.is_none()
-                            && containers[pk_owner].kind != BranchKind::Trunk
-                        {
-                            containers[pk_owner].direct_merge_commit_idx = Some(m_idx);
-                            containers[pk_owner].target_container = Some(c_idx);
-                        }
-                    }
-                    continue;
-                }
-
-                // Unclaimed P2..Pn -> Ghost branch
-                let (chain, fork_idx) = walk_first_parent_unclaimed(arena, pk_idx, &owner);
-                if chain.is_empty() {
-                    continue;
-                }
-
-                let merge_msg = arena.commits[m_idx as usize]
-                    .full_message
-                    .as_deref()
-                    .unwrap_or(&arena.commits[m_idx as usize].summary);
-                let recovered = recover_branch_name(merge_msg, &arena.commits[pk_idx as usize].sha);
-
-                // Check if this continues an existing ghost branch with the same name
-                if let Some(f_idx) = fork_idx
-                    && let Some(f_owner) = owner[f_idx as usize]
-                    && containers[f_owner].kind == BranchKind::Ghost
-                    && containers[f_owner].tip_commit_idx == f_idx
-                    && containers[f_owner].display_name == recovered.name
-                {
-                    for &idx in &chain {
-                        owner[idx as usize] = Some(f_owner);
-                    }
-                    containers[f_owner].commit_indices.extend(chain);
-                    containers[f_owner].tip_commit_idx = pk_idx;
-                    containers[f_owner].direct_merge_commit_idx = Some(m_idx);
-                    containers[f_owner].target_container = Some(c_idx);
-                    edges.push(InternalEdge {
-                        id: format!("edge:{m_idx}:{pk_idx}"),
-                        from_container: f_owner,
-                        to_container: c_idx,
-                        source_tip_idx: pk_idx,
-                        merge_commit_idx: m_idx,
-                        merge_type: MergeType::ForwardMerge,
-                        is_inferred: false,
-                    });
-                    if !in_worklist[f_owner] {
-                        worklist.push_back(f_owner);
-                        in_worklist[f_owner] = true;
-                    }
-                    continue;
-                }
-
-                ghost_seq += 1;
-                let g_idx = containers.len();
-                for &idx in &chain {
-                    owner[idx as usize] = Some(g_idx);
-                }
-                let parent_container = fork_idx.and_then(|f| owner[f as usize]);
-                containers.push(InternalContainer {
-                    id: format!("ghost:{ghost_seq}:{}", arena.commits[pk_idx as usize].short_sha),
-                    display_name: recovered.name,
-                    kind: BranchKind::Ghost,
-                    status: BranchStatus::MergedAndDeleted,
-                    name_source: recovered.source,
-                    refs: Vec::new(),
-                    pr_number: recovered.pr_number,
-                    parent_container,
-                    fork_commit_idx: fork_idx,
-                    tip_commit_idx: pk_idx,
-                    direct_merge_commit_idx: Some(m_idx),
-                    target_container: Some(c_idx),
-                    commit_indices: chain,
-                    target_hint: recovered.target_hint,
-                });
-                edges.push(InternalEdge {
-                    id: format!("edge:{m_idx}:{pk_idx}"),
-                    from_container: g_idx,
-                    to_container: c_idx,
-                    source_tip_idx: pk_idx,
-                    merge_commit_idx: m_idx,
-                    merge_type: MergeType::ForwardMerge,
-                    is_inferred: false,
-                });
-                worklist.push_back(g_idx);
-                in_worklist.push(true);
-                processed_up_to.push(0);
-            }
-        }
-    }
-
-    // 4. Detached / leftover unclaimed commits (newest -> oldest so tips come first)
-    let mut detached_seq = 0usize;
-    for idx in (0..n as u32).rev() {
+    // 4. Detached / leftover unclaimed commits (e.g. reachable only from tags or a detached
+    // HEAD). Visit children before parents so each chain starts at its newest commit, and
+    // run the merge worklist on every new chain so its merges also get edges and ghosts.
+    for &idx in arena.topo_order.iter().rev() {
         if owner[idx as usize].is_some() {
             continue;
         }
@@ -283,14 +356,13 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
         if chain.is_empty() {
             continue;
         }
-        detached_seq += 1;
         let d_idx = containers.len();
         for &c in &chain {
             owner[c as usize] = Some(d_idx);
         }
         let parent_container = fork_idx.and_then(|f| owner[f as usize]);
         containers.push(InternalContainer {
-            id: format!("detached:{detached_seq}"),
+            id: format!("detached:{}", arena.commits[idx as usize].sha),
             display_name: format!("Detached [{}]", arena.commits[idx as usize].short_sha),
             kind: BranchKind::Detached,
             status: BranchStatus::Stale,
@@ -305,6 +377,8 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
             commit_indices: chain,
             target_hint: None,
         });
+        ghosts.enqueue_new(d_idx);
+        ghosts.drain(arena, &mut owner, &mut containers, &mut edges);
     }
 
     // Compute per-commit position within its owning branch
@@ -316,11 +390,10 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
     }
 
     // Deduplicate edges by id
-    let mut seen_edges: HashMap<String, usize> = HashMap::new();
+    let mut seen_edges: HashSet<String> = HashSet::new();
     let mut deduped_edges = Vec::with_capacity(edges.len());
     for e in edges {
-        if !seen_edges.contains_key(&e.id) {
-            seen_edges.insert(e.id.clone(), deduped_edges.len());
+        if seen_edges.insert(e.id.clone()) {
             deduped_edges.push(e);
         }
     }

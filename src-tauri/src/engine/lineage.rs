@@ -35,6 +35,23 @@ pub fn is_ancestor(arena: &CommitArena, ancestor_idx: u32, descendant_idx: u32) 
     false
 }
 
+/// Marks every commit that contains `commit_idx` (the commit itself and all its descendants),
+/// so "is `commit_idx` an ancestor of X?" becomes a single lookup.
+fn descendant_set(arena: &CommitArena, commit_idx: u32) -> Vec<bool> {
+    let mut contains = vec![false; arena.commits.len()];
+    let mut stack = vec![commit_idx];
+    contains[commit_idx as usize] = true;
+    while let Some(u) = stack.pop() {
+        for &child in &arena.commits[u as usize].children {
+            if !contains[child as usize] {
+                contains[child as usize] = true;
+                stack.push(child);
+            }
+        }
+    }
+    contains
+}
+
 /// Computes the 3-step Lineage Spotlight info for a commit.
 pub fn compute_lineage(
     arena: &CommitArena,
@@ -44,6 +61,8 @@ pub fn compute_lineage(
     let commit = &arena.commits[commit_idx as usize];
     let c_idx = graph.commit_owner[commit_idx as usize].unwrap_or(0);
     let container = &graph.containers[c_idx];
+    let contains = descendant_set(arena, commit_idx);
+    let reaches = |idx: u32| contains[idx as usize];
 
     let mut highlight_shas = Vec::new();
     let mut highlight_branch_ids = Vec::new();
@@ -104,7 +123,7 @@ pub fn compute_lineage(
         .filter(|e| {
             e.from_container == c_idx
                 && e.merge_type == MergeType::ForwardMerge
-                && is_ancestor(arena, commit_idx, e.merge_commit_idx)
+                && reaches(e.merge_commit_idx)
         })
         .min_by_key(|e| arena.commits[e.merge_commit_idx as usize].committer_time);
 
@@ -122,7 +141,7 @@ pub fn compute_lineage(
             merger: mc.committer_name.clone(),
         })
     } else if let Some(m_idx) = container.direct_merge_commit_idx
-        && is_ancestor(arena, commit_idx, m_idx)
+        && reaches(m_idx)
     {
         let target_c_idx = container.target_container.unwrap_or(c_idx);
         push_sha(m_idx);
@@ -151,43 +170,40 @@ pub fn compute_lineage(
         if t_idx == c_idx || Some(trunk.id.as_str()) == direct_target_id {
             continue;
         }
-        if !is_ancestor(arena, commit_idx, trunk.tip_commit_idx) {
+        if !reaches(trunk.tip_commit_idx) {
             continue;
         }
-        // Binary search trunk.commit_indices (oldest -> newest) for the earliest commit containing commit_idx
-        let chain = &trunk.commit_indices;
-        if chain.is_empty() {
-            continue;
-        }
-        let mut lo = 0usize;
-        let mut hi = chain.len();
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            if is_ancestor(arena, commit_idx, chain[mid]) {
-                hi = mid;
-            } else {
-                lo = mid + 1;
+        // If the trunk forked from a commit that already contains this one, it arrived
+        // with the fork base, not through a merge on the trunk's own spine.
+        let via_idx = match trunk.fork_commit_idx {
+            Some(fork_idx) if reaches(fork_idx) => fork_idx,
+            _ => {
+                // First commit on the trunk spine (oldest -> newest) that contains the commit.
+                // Containment is monotonic along a first-parent chain, so binary search works.
+                let chain = &trunk.commit_indices;
+                let first = chain.partition_point(|&idx| !reaches(idx));
+                match chain.get(first) {
+                    Some(&idx) => idx,
+                    None => continue,
+                }
             }
-        }
-        if lo < chain.len() {
-            let via_idx = chain[lo];
-            push_sha(via_idx);
-            push_branch(t_idx);
-            let mc = &arena.commits[via_idx as usize];
-            downstream_reach.push(LineageReach {
-                branch_id: trunk.id.clone(),
-                branch_name: trunk.display_name.clone(),
-                via_merge_sha: mc.sha.clone(),
-                via_merge_short_sha: mc.short_sha.clone(),
-                merge_timestamp: mc.committer_time,
-            });
-        }
+        };
+        push_sha(via_idx);
+        push_branch(t_idx);
+        let mc = &arena.commits[via_idx as usize];
+        downstream_reach.push(LineageReach {
+            branch_id: trunk.id.clone(),
+            branch_name: trunk.display_name.clone(),
+            via_merge_sha: mc.sha.clone(),
+            via_merge_short_sha: mc.short_sha.clone(),
+            merge_timestamp: mc.committer_time,
+        });
     }
 
     // Containing tags
     let mut containing_tags = Vec::new();
     for (tag_name, tag_idx) in &arena.refs.tags {
-        if is_ancestor(arena, commit_idx, *tag_idx) {
+        if reaches(*tag_idx) {
             containing_tags.push(tag_name.clone());
         }
     }

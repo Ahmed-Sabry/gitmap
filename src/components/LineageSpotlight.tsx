@@ -49,6 +49,8 @@ function fileBadge(status: FileChangeStatus): { letter: string; cls: string } {
       return { letter: "D", cls: "text-rose-400" };
     case "Renamed":
       return { letter: "R", cls: "text-sky-400" };
+    case "Copied":
+      return { letter: "C", cls: "text-sky-400" };
   }
 }
 

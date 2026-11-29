@@ -1,0 +1,5 @@
+# ts-rs: TypeScript bindings for the IPC models are generated into the frontend by
+# `cargo test` (see src/models.rs). CI fails if they are out of date.
+[env]
+TS_RS_EXPORT_DIR = { value = "src/types/generated", relative = true }
+TS_RS_LARGE_INT = "number"

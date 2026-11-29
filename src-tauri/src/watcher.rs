@@ -41,11 +41,35 @@ pub fn start_watcher(
             if !relevant {
                 return;
             }
-            if let Ok(mut guard) = engine.write()
-                && guard.reload(None).is_ok()
-            {
-                let _ = app.emit("repo-changed", repo_id.clone());
+            // Snapshot the settings under a short read lock, rebuild without holding any lock,
+            // then swap. Holding the write lock for the whole reload would stall every query.
+            let params = match engine.read() {
+                // Ref files get touched without moving (checkout of the same commit, gc,
+                // fetch with nothing new): skip the full reload in that case.
+                Ok(guard) if !guard.refs_changed() => return,
+                Ok(guard) => (
+                    guard.repo_id.clone(),
+                    guard.arena.repo_path.clone(),
+                    guard.trunk_patterns.clone(),
+                    guard.max_commits,
+                ),
+                Err(_) => return,
+            };
+            let (id, path, patterns, max_commits) = params;
+            let Ok(mut fresh) = RepoEngine::open(id, &path, Some(patterns.clone()), max_commits)
+            else {
+                return;
+            };
+            let Ok(mut guard) = engine.write() else {
+                return;
+            };
+            // Trunk patterns may have changed while we were loading; honour the newer ones.
+            if guard.trunk_patterns != patterns {
+                fresh.set_trunk_patterns(guard.trunk_patterns.clone());
             }
+            *guard = fresh;
+            drop(guard);
+            let _ = app.emit("repo-changed", repo_id.clone());
         },
     )
     .ok()?;
