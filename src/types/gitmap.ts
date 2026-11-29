@@ -168,7 +168,7 @@ export interface CommitDetails {
   rebased_hint: boolean;
 }
 
-export type FileChangeStatus = "Added" | "Modified" | "Deleted" | "Renamed";
+export type FileChangeStatus = "Added" | "Modified" | "Deleted" | "Renamed" | "Copied";
 
 export interface ChangedFile {
   path: string;

@@ -206,6 +206,7 @@ pub enum FileChangeStatus {
     Modified,
     Deleted,
     Renamed,
+    Copied,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -424,3 +424,142 @@ fn short_hex_query_does_not_trigger_sha_prefix_boost() {
     let hits = engine.search("a", 10);
     assert!(hits.iter().all(|h| h.score < 5000));
 }
+
+#[test]
+fn tag_only_history_forms_one_detached_chain_newest_first() {
+    let mut repo = FixtureRepo::new();
+    repo.commit_file("a.txt", "1\n", "init");
+    repo.branch("experiment");
+    let e1 = repo.commit_file("e.txt", "1\n", "exp 1");
+    let e2 = repo.commit_file("e.txt", "2\n", "exp 2");
+    let e3 = repo.commit_file("e.txt", "3\n", "exp 3");
+    repo.tag("exp-snapshot");
+    repo.checkout("main");
+    repo.delete_branch("experiment");
+
+    let engine = RepoEngine::open("test".into(), &repo.path_str(), None, None).unwrap();
+    let payload = engine.build_graph_payload(&TimeWindow::All);
+    let detached: Vec<_> = payload
+        .branches
+        .iter()
+        .filter(|b| b.kind == BranchKind::Detached)
+        .collect();
+    assert_eq!(detached.len(), 1, "tag-only chain must be a single lane");
+    assert_eq!(detached[0].commit_shas, vec![e1, e2, e3.clone()]);
+    assert_eq!(detached[0].tip_commit_sha, e3);
+}
+
+#[test]
+fn merges_inside_detached_history_reconstruct_ghosts() {
+    let mut repo = FixtureRepo::new();
+    repo.commit_file("a.txt", "1\n", "init");
+    repo.branch("experiment");
+    repo.commit_file("e.txt", "1\n", "exp 1");
+    repo.branch("experiment-sub");
+    let s1 = repo.commit_file("s.txt", "1\n", "sub 1");
+    repo.checkout("experiment");
+    let merge = repo.merge_no_ff("experiment-sub", "Merge branch 'experiment-sub' into experiment");
+    repo.tag("exp-snapshot");
+    repo.checkout("main");
+    repo.delete_branch("experiment");
+    repo.delete_branch("experiment-sub");
+
+    let engine = RepoEngine::open("test".into(), &repo.path_str(), None, None).unwrap();
+    let payload = engine.build_graph_payload(&TimeWindow::All);
+    let ghost = payload
+        .branches
+        .iter()
+        .find(|b| b.display_name == "experiment-sub")
+        .expect("ghost recovered from merge on a detached chain");
+    assert_eq!(ghost.kind, BranchKind::Ghost);
+    assert_eq!(ghost.commit_shas, vec![s1]);
+    assert_eq!(ghost.direct_merge_commit_sha.as_deref(), Some(merge.as_str()));
+    assert!(payload.edges.iter().any(|e| e.merge_commit_sha == merge));
+}
+
+#[test]
+fn nearby_changes_share_one_hunk_without_duplicate_lines() {
+    let mut repo = FixtureRepo::new();
+    let initial = (1..=20).map(|i| format!("line {i}\n")).collect::<String>();
+    repo.commit_file("near.txt", &initial, "init");
+    let modified = (1..=20)
+        .map(|i| match i {
+            5 => "line 5 edited\n".to_string(),
+            8 => "line 8 edited\n".to_string(),
+            _ => format!("line {i}\n"),
+        })
+        .collect::<String>();
+    let c2 = repo.commit_file("near.txt", &modified, "two nearby edits");
+
+    let engine = RepoEngine::open("test".into(), &repo.path_str(), None, None).unwrap();
+    let diff = engine.get_file_diff(&c2, "near.txt").unwrap();
+    use gitmap_lib::models::DiffLineKind;
+    let headers: Vec<_> = diff
+        .lines
+        .iter()
+        .filter(|l| l.kind == DiffLineKind::HunkHeader)
+        .map(|l| l.content.as_str())
+        .collect();
+    assert_eq!(headers, vec!["@@ -2,10 +2,10 @@"]);
+
+    let mut old_seen = std::collections::HashSet::new();
+    for l in &diff.lines {
+        if let Some(o) = l.old_line {
+            assert!(old_seen.insert(o), "old line {o} emitted twice");
+        }
+        if l.kind == DiffLineKind::Context {
+            assert!(!l.content.contains("edited"), "changed line shown as context");
+        }
+    }
+}
+
+#[test]
+fn multi_line_subject_is_folded_and_not_repeated_in_body() {
+    let mut repo = FixtureRepo::new();
+    let sha = repo.commit_file("a.txt", "1\n", "subject part one\nsubject part two\n\nthe body");
+    let engine = RepoEngine::open("test".into(), &repo.path_str(), None, None).unwrap();
+    let details = engine.get_commit_details(&sha).unwrap();
+    assert_eq!(details.summary, "subject part one subject part two");
+    assert_eq!(details.body, "the body");
+}
+
+#[test]
+fn max_commits_keeps_the_newest_history() {
+    // `side` has an old tip; a breadth-first walk would take it ahead of newer main commits.
+    let mut repo = FixtureRepo::new();
+    repo.commit_file("a.txt", "1\n", "c1");
+    repo.branch("side");
+    repo.commit_file("s.txt", "1\n", "s1 (old)");
+    repo.checkout("main");
+    let c2 = repo.commit_file("a.txt", "2\n", "c2");
+    let c3 = repo.commit_file("a.txt", "3\n", "c3");
+    let c4 = repo.commit_file("a.txt", "4\n", "c4");
+
+    let engine = RepoEngine::open("test".into(), &repo.path_str(), None, Some(3)).unwrap();
+    let payload = engine.build_graph_payload(&TimeWindow::All);
+    let mut shas: Vec<_> = payload.commits.iter().map(|c| c.sha.clone()).collect();
+    shas.sort();
+    let mut expected = vec![c2, c3, c4];
+    expected.sort();
+    assert_eq!(shas, expected);
+}
+
+#[test]
+fn downstream_reach_via_fork_base_points_at_fork_commit() {
+    let mut repo = FixtureRepo::new();
+    let base = repo.commit_file("a.txt", "1\n", "init on main");
+    repo.branch("develop");
+    repo.commit_file("d.txt", "1\n", "develop work");
+    repo.checkout("main");
+    repo.commit_file("a.txt", "2\n", "more main");
+
+    let engine = RepoEngine::open("test".into(), &repo.path_str(), None, None).unwrap();
+    let lineage = engine.get_lineage(&base).unwrap();
+    let reach = lineage
+        .merged_into
+        .downstream_reach
+        .iter()
+        .find(|r| r.branch_name == "develop")
+        .expect("develop contains the base commit");
+    assert_eq!(reach.via_merge_sha, base);
+}

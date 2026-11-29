@@ -26,6 +26,48 @@ fn is_ancestor_container(
     false
 }
 
+/// Shortest branch-name fragment considered meaningful when matching it inside a commit
+/// summary; shorter fragments ("a", "fix", "ui") would match almost any message.
+const MIN_NAME_MATCH_LEN: usize = 4;
+
+/// True if `name` contains the PR number as a standalone token (e.g. `pr-318`, `318-sso`, `#318`).
+fn branch_name_mentions_pr(name: &str, pr: u64) -> bool {
+    let pr_num = pr.to_string();
+    name.split(|ch: char| !ch.is_ascii_alphanumeric())
+        .any(|tok| tok == pr_num)
+}
+
+/// True if `needle` occurs in `haystack` delimited by non-alphanumeric characters (or the ends).
+fn contains_word(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    haystack.match_indices(needle).any(|(pos, _)| {
+        let before_ok = haystack[..pos]
+            .chars()
+            .next_back()
+            .is_none_or(|ch| !ch.is_alphanumeric());
+        let after_ok = haystack[pos + needle.len()..]
+            .chars()
+            .next()
+            .is_none_or(|ch| !ch.is_alphanumeric());
+        before_ok && after_ok
+    })
+}
+
+/// True if a (lowercased) squash summary names the branch: its full name, its name without the
+/// leading remote/category segment, or its last path segment, matched as whole words.
+fn summary_mentions_branch(summary_lower: &str, branch_name: &str) -> bool {
+    let name = branch_name.to_lowercase();
+    let without_prefix = name.split_once('/').map(|(_, rest)| rest);
+    let last_segment = name.rsplit('/').next();
+    [Some(name.as_str()), without_prefix, last_segment]
+        .into_iter()
+        .flatten()
+        .filter(|cand| cand.len() >= MIN_NAME_MATCH_LEN)
+        .any(|cand| contains_word(summary_lower, cand))
+}
+
 pub fn classify_graph(arena: &CommitArena, graph: &mut ReconstructedGraph, now_ts: i64) -> Vec<MergeType> {
     let n = arena.commits.len();
     let mut commit_merge_types = vec![MergeType::None; n];
@@ -93,40 +135,34 @@ pub fn classify_graph(arena: &CommitArena, graph: &mut ReconstructedGraph, now_t
         }
     }
 
-    // 3. Optional inferred dotted link from unmerged Live branch to SquashInferred commit
+    // 3. Optional inferred dotted link from unmerged Live branch to SquashInferred commit.
+    // Oldest squash first, so a branch links to the earliest squash after its tip.
+    squash_candidates.sort_by_key(|&(idx, _, _)| arena.commits[idx as usize].committer_time);
+    let mut linked: HashSet<usize> = HashSet::new();
     for (squash_idx, to_c, pr) in squash_candidates {
-        let pr_tag = format!("#{pr}");
-        let pr_num = format!("{pr}");
-        let summary_lower = arena.commits[squash_idx as usize].summary.to_lowercase();
-        for (from_c, c) in graph.containers.iter().enumerate() {
-            let short_name = c
-                .display_name
-                .split_once('/')
-                .map(|(_, rest)| rest)
-                .unwrap_or(&c.display_name);
-            let name_matches_pr = c.display_name.contains(&pr_tag)
-                || c.display_name
-                    .split(|ch: char| !ch.is_ascii_alphanumeric())
-                    .any(|tok| tok == pr_num);
-            let summary_matches_name = summary_lower.contains(&c.display_name.to_lowercase())
-                || (!short_name.is_empty() && summary_lower.contains(&short_name.to_lowercase()));
-
-            if c.kind == BranchKind::Live
+        let squash_commit = &arena.commits[squash_idx as usize];
+        let summary_lower = squash_commit.summary.to_lowercase();
+        let found = graph.containers.iter().enumerate().find(|&(from_c, c)| {
+            c.kind == BranchKind::Live
                 && from_c != to_c
                 && c.direct_merge_commit_idx.is_none()
-                && (name_matches_pr || summary_matches_name)
-            {
-                graph.edges.push(InternalEdge {
-                    id: format!("squash:{squash_idx}:{from_c}"),
-                    from_container: from_c,
-                    to_container: to_c,
-                    source_tip_idx: c.tip_commit_idx,
-                    merge_commit_idx: squash_idx,
-                    merge_type: MergeType::SquashInferred,
-                    is_inferred: true,
-                });
-                break;
-            }
+                && !linked.contains(&from_c)
+                && arena.commits[c.tip_commit_idx as usize].committer_time
+                    <= squash_commit.committer_time
+                && (branch_name_mentions_pr(&c.display_name, pr)
+                    || summary_mentions_branch(&summary_lower, &c.display_name))
+        });
+        if let Some((from_c, c)) = found {
+            linked.insert(from_c);
+            graph.edges.push(InternalEdge {
+                id: format!("squash:{squash_idx}:{from_c}"),
+                from_container: from_c,
+                to_container: to_c,
+                source_tip_idx: c.tip_commit_idx,
+                merge_commit_idx: squash_idx,
+                merge_type: MergeType::SquashInferred,
+                is_inferred: true,
+            });
         }
     }
 
@@ -154,4 +190,28 @@ pub fn classify_graph(arena: &CommitArena, graph: &mut ReconstructedGraph, now_t
     }
 
     commit_merge_types
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summary_match_requires_whole_meaningful_words() {
+        // Short fragments never match
+        assert!(!summary_mentions_branch("add a new parser", "feature/a"));
+        assert!(!summary_mentions_branch("fix the ui", "fix/ui"));
+        // Substrings inside other words don't match
+        assert!(!summary_mentions_branch("relogin flow (#5)", "feature/login"));
+        // Whole-word matches do
+        assert!(summary_mentions_branch("feat: login page (#5)", "feature/login"));
+        assert!(summary_mentions_branch("merge feature/login-page (#5)", "origin/feature/login-page"));
+    }
+
+    #[test]
+    fn pr_number_must_be_a_standalone_token() {
+        assert!(branch_name_mentions_pr("pr-318", 318));
+        assert!(branch_name_mentions_pr("feature/318-sso", 318));
+        assert!(!branch_name_mentions_pr("feature/3180-sso", 318));
+    }
 }

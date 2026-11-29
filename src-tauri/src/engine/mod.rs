@@ -28,6 +28,7 @@ pub struct RepoEngine {
     pub repo_id: String,
     pub arena: CommitArena,
     pub trunk_patterns: Vec<String>,
+    pub max_commits: Option<usize>,
     pub reconstructed: ReconstructedGraph,
     pub commit_merge_types: Vec<MergeType>,
 }
@@ -39,6 +40,20 @@ fn current_unix_ts() -> i64 {
         .unwrap_or(0)
 }
 
+/// Reconstructs branches and classifies merges. Staleness is measured against the newest
+/// commit in the repository (not wall-clock time) so results are deterministic.
+fn analyze(arena: &CommitArena, patterns: &[String]) -> (ReconstructedGraph, Vec<MergeType>) {
+    let mut reconstructed = reconstruct_branches(arena, patterns);
+    let now_ts = arena
+        .commits
+        .iter()
+        .map(|c| c.committer_time)
+        .max()
+        .unwrap_or_else(current_unix_ts);
+    let commit_merge_types = classify_graph(arena, &mut reconstructed, now_ts);
+    (reconstructed, commit_merge_types)
+}
+
 impl RepoEngine {
     pub fn open(
         repo_id: String,
@@ -48,19 +63,13 @@ impl RepoEngine {
     ) -> Result<Self, GitMapError> {
         let arena = load_repository(path, max_commits)?;
         let patterns = trunk_patterns.unwrap_or_else(default_trunk_patterns);
-        let mut reconstructed = reconstruct_branches(&arena, &patterns);
-        let now_ts = arena
-            .commits
-            .iter()
-            .map(|c| c.committer_time)
-            .max()
-            .unwrap_or_else(current_unix_ts);
-        let commit_merge_types = classify_graph(&arena, &mut reconstructed, now_ts);
+        let (reconstructed, commit_merge_types) = analyze(&arena, &patterns);
 
         Ok(Self {
             repo_id,
             arena,
             trunk_patterns: patterns,
+            max_commits,
             reconstructed,
             commit_merge_types,
         })
@@ -68,32 +77,26 @@ impl RepoEngine {
 
     pub fn set_trunk_patterns(&mut self, patterns: Vec<String>) {
         self.trunk_patterns = patterns;
-        self.reconstructed = reconstruct_branches(&self.arena, &self.trunk_patterns);
-        let now_ts = self
-            .arena
-            .commits
-            .iter()
-            .map(|c| c.committer_time)
-            .max()
-            .unwrap_or_else(current_unix_ts);
-        self.commit_merge_types = classify_graph(&self.arena, &mut self.reconstructed, now_ts);
-    }
-
-    pub fn reload(&mut self, max_commits: Option<usize>) -> Result<(), GitMapError> {
-        let path = self.arena.repo_path.clone();
-        let arena = load_repository(&path, max_commits)?;
-        let mut reconstructed = reconstruct_branches(&arena, &self.trunk_patterns);
-        let now_ts = arena
-            .commits
-            .iter()
-            .map(|c| c.committer_time)
-            .max()
-            .unwrap_or_else(current_unix_ts);
-        let commit_merge_types = classify_graph(&arena, &mut reconstructed, now_ts);
-        self.arena = arena;
+        let (reconstructed, commit_merge_types) = analyze(&self.arena, &self.trunk_patterns);
         self.reconstructed = reconstructed;
         self.commit_merge_types = commit_merge_types;
+    }
+
+    /// Reloads the repository in place, keeping the session's trunk patterns and commit limit.
+    pub fn reload(&mut self) -> Result<(), GitMapError> {
+        *self = self.reopen()?;
         Ok(())
+    }
+
+    /// Loads a fresh engine for the same repository and settings without touching `self`, so
+    /// callers can do the expensive work outside any lock and swap the result in afterwards.
+    pub fn reopen(&self) -> Result<Self, GitMapError> {
+        Self::open(
+            self.repo_id.clone(),
+            &self.arena.repo_path,
+            Some(self.trunk_patterns.clone()),
+            self.max_commits,
+        )
     }
 
     pub fn summary(&self) -> RepoSummary {
@@ -241,7 +244,7 @@ impl RepoEngine {
                 short_sha: raw.short_sha.clone(),
                 author: raw.author.clone(),
                 author_initials: raw.author_initials.clone(),
-                timestamp: raw.committer_time,
+                timestamp: raw.author_time,
                 committer_timestamp: raw.committer_time,
                 summary: raw.summary.clone(),
                 parent_shas: raw
@@ -255,7 +258,7 @@ impl RepoEngine {
                 column: layout.commit_col[idx],
                 swimlane_row: layout.commit_row[idx],
                 is_merge: raw.parents.len() > 1,
-                rebased_hint: (raw.author_time - raw.committer_time).abs() > 60,
+                rebased_hint: raw.rebased_hint(),
                 tags: self
                     .arena
                     .refs

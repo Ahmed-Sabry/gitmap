@@ -24,6 +24,13 @@ pub struct RawCommit {
     pub generation: u32,
 }
 
+impl RawCommit {
+    /// The commit was re-applied (rebase, cherry-pick, amend) noticeably later than it was authored.
+    pub fn rebased_hint(&self) -> bool {
+        (self.author_time - self.committer_time).abs() > 60
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RefInfo {
     pub head_branch: Option<String>,
@@ -64,7 +71,11 @@ pub fn load_repository(path: &str, max_commits: Option<usize>) -> Result<CommitA
     let repo = gix::open(repo_path)
         .map_err(|err| GitMapError::RepositoryOpen(path.to_string(), err.to_string()))?;
 
-    let repo_name = repo_path
+    // Canonicalize so that "." or "../repo" still yield the directory's real name.
+    let repo_name = std::fs::canonicalize(repo_path)
+        .ok()
+        .as_deref()
+        .unwrap_or(repo_path)
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("repository")
@@ -160,8 +171,13 @@ pub fn load_repository(path: &str, max_commits: Option<usize>) -> Result<CommitA
         });
     }
 
+    // Newest-first so that `max_commits` keeps the most recent history rather than an
+    // arbitrary breadth-first slice of it.
     let walk = repo
         .rev_walk(tips)
+        .sorting(gix::revision::walk::Sorting::ByCommitTime(
+            gix::traverse::commit::simple::CommitTimeOrder::NewestFirst,
+        ))
         .all()
         .map_err(|err| GitMapError::GraphRead(err.to_string()))?;
 
@@ -201,9 +217,10 @@ pub fn load_repository(path: &str, max_commits: Option<usize>) -> Result<CommitA
         let is_merge = parent_oids.len() > 1;
 
         let raw_msg = String::from_utf8_lossy(commit.message_raw_sloppy()).to_string();
+        // `summary()` folds a multi-line subject paragraph into one line, like `git log --oneline`.
         let summary = commit
             .message()
-            .map(|m| m.title.to_string().trim_end().to_string())
+            .map(|m| m.summary().to_string())
             .unwrap_or_else(|_| raw_msg.lines().next().unwrap_or("").trim_end().to_string());
 
         // Keep full message in memory for merge commits or squash-like commits
@@ -265,8 +282,8 @@ pub fn load_repository(path: &str, max_commits: Option<usize>) -> Result<CommitA
     while let Some(u) = queue.pop_front() {
         topo_order.push(u);
         let gen_u = commits[u as usize].generation;
-        let children = commits[u as usize].children.clone();
-        for v in children {
+        for c_i in 0..commits[u as usize].children.len() {
+            let v = commits[u as usize].children[c_i];
             let child = &mut commits[v as usize];
             if gen_u + 1 > child.generation {
                 child.generation = gen_u + 1;
