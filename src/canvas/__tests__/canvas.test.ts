@@ -31,6 +31,16 @@ describe("viewport math", () => {
     expect(vp.zoom).toBeGreaterThan(0.2);
     expect(vp.zoom).toBeLessThanOrEqual(1.35);
   });
+
+  it("fitRectInViewport anchors an unfittable rect to its newest end and top row", () => {
+    // Shape of a ~9k-commit history: far wider and taller than the view at minimum zoom.
+    const rect = { x: 0, y: 0, width: 1_029_086, height: 4012 };
+    const vp = fitRectInViewport(rect, 808, 852, 48);
+    expect(vp.zoom).toBe(0.2);
+    // Right edge of the rect sits at the right padding; top row at the top padding.
+    expect(worldToScreen(vp, rect.x + rect.width, 0).x).toBeCloseTo(808 - 48);
+    expect(worldToScreen(vp, 0, rect.y).y).toBeCloseTo(48);
+  });
 });
 
 describe("layoutGeometry", () => {

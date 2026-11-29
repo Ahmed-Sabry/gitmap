@@ -75,13 +75,18 @@ export function fitRectInViewport(
   const availW = Math.max(100, viewWidth - padding * 2);
   const availH = Math.max(100, viewHeight - padding * 2);
   const zoom = Math.max(0.2, Math.min(1.35, Math.min(availW / rect.width, availH / rect.height)));
-  const cx = rect.x + rect.width / 2;
-  const cy = rect.y + rect.height / 2;
-  return {
-    zoom,
-    panX: viewWidth / 2 - cx * zoom,
-    panY: viewHeight / 2 - cy * zoom,
-  };
+  // When the minimum zoom still can't fit the rect, centering would land in the sparse middle
+  // of history with the trunk (top row) off-screen. Anchor to the newest end (right) and the
+  // trunk (top) instead.
+  const panX =
+    rect.width * zoom > availW
+      ? viewWidth - padding - (rect.x + rect.width) * zoom
+      : viewWidth / 2 - (rect.x + rect.width / 2) * zoom;
+  const panY =
+    rect.height * zoom > availH
+      ? padding - rect.y * zoom
+      : viewHeight / 2 - (rect.y + rect.height / 2) * zoom;
+  return { zoom, panX, panY };
 }
 
 export function centerOnWorldPoint(
