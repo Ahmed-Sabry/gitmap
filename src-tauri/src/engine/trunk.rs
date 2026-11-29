@@ -44,13 +44,38 @@ fn strip_remote_prefix(name: &str) -> &str {
 }
 
 /// Returns ordered trunk candidates `(display_name, tip_idx, all_matching_refs)`.
+///
+/// The repository's default branch (what `origin/HEAD` points at) always comes first, whatever
+/// its name: it is the line everything else is measured against, even when it is called `dev`
+/// or `stable` and no pattern matches it. The configured patterns follow, in order.
 pub fn select_trunks(arena: &CommitArena, patterns: &[String]) -> Vec<(String, u32, Vec<String>)> {
     let mut selected: Vec<(usize, String, u32, Vec<String>)> = Vec::new();
     let mut used_tips: std::collections::HashSet<u32> = std::collections::HashSet::new();
     let mut matched_short_names: std::collections::HashSet<String> = std::collections::HashSet::new();
 
+    // The default branch: the local branch of that name if there is one, else the remote's.
+    if let Some(default) = arena.refs.default_branches.first() {
+        let remote = arena.refs.remote_branches.iter().find(|(n, _)| n == default);
+        let short = strip_remote_prefix(default);
+        let local = arena.refs.local_branches.iter().find(|(n, _)| n == short);
+        if let Some((name, idx)) = local.or(remote) {
+            let mut refs = vec![name.clone()];
+            if let Some((r, r_idx)) = remote
+                && r != name
+                && r_idx == idx
+            {
+                refs.push(r.clone());
+            }
+            matched_short_names.insert(short.to_string());
+            used_tips.insert(*idx);
+            selected.push((0, name.clone(), *idx, refs));
+        }
+    }
+    let first_prio = selected.len();
+
     // First pass: local branches matched by pattern priority
     for (prio, pat) in patterns.iter().enumerate() {
+        let prio = prio + first_prio;
         for (name, idx) in &arena.refs.local_branches {
             if glob_match(pat, name) {
                 matched_short_names.insert(name.clone());
@@ -68,6 +93,7 @@ pub fn select_trunks(arena: &CommitArena, patterns: &[String]) -> Vec<(String, u
 
     // Second pass: remote branches if no local/remote branch already matched that short name
     for (prio, pat) in patterns.iter().enumerate() {
+        let prio = prio + first_prio;
         for (name, idx) in &arena.refs.remote_branches {
             let short = strip_remote_prefix(name);
             if glob_match(pat, short) {

@@ -171,17 +171,22 @@ pub fn classify_graph(arena: &CommitArena, graph: &mut ReconstructedGraph, now_t
         }
     }
 
-    // 4. Update BranchStatus for Live containers (Merged vs Active vs Stale)
+    // 4. Update BranchStatus for Live containers (Merged vs Active vs Stale). A branch is merged
+    // when its tip was: one merged earlier and worked on since has unmerged work (its earlier
+    // merges are still edges, and its commits' lineage still shows them merged).
     let merged_live: HashSet<usize> = graph
         .edges
         .iter()
-        .filter(|e| e.merge_type == MergeType::ForwardMerge)
+        .filter(|e| {
+            e.merge_type == MergeType::ForwardMerge
+                && e.source_tip_idx == graph.containers[e.from_container].tip_commit_idx
+        })
         .map(|e| e.from_container)
         .collect();
 
     for (c_idx, c) in graph.containers.iter_mut().enumerate() {
         if c.kind == BranchKind::Live {
-            if merged_live.contains(&c_idx) || c.direct_merge_commit_idx.is_some() {
+            if merged_live.contains(&c_idx) {
                 c.status = BranchStatus::Merged;
             } else {
                 let last_ts = arena.commits[c.tip_commit_idx as usize].committer_time;

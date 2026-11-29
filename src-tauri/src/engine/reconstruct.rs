@@ -1,4 +1,5 @@
-use std::collections::{HashSet, VecDeque};
+use std::cell::OnceCell;
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
 use crate::engine::loader::CommitArena;
 use crate::engine::naming::{
@@ -98,28 +99,102 @@ pub fn spine_branch(container: &InternalContainer) -> Option<&str> {
     }
 }
 
-fn walk_first_parent_unclaimed(
-    arena: &CommitArena,
-    start_idx: u32,
-    owner: &[Option<usize>],
-) -> (Vec<u32>, Option<u32>) {
-    walk_spine_unclaimed(arena, start_idx, owner, None)
+/// Who a spine walk is claiming commits for. Besides stopping at commits another lane owns, a
+/// walk stops where a merge recorded that the history below belongs to a different branch.
+#[derive(Debug, Clone, Copy)]
+enum Walker<'a> {
+    /// A trunk takes its whole history.
+    Trunk,
+    /// A live branch, known by these ref names (a local branch and its remote-tracking twins).
+    Refs(&'a [String]),
+    /// A lane recovered from a merge, by the branch name the merge recorded, if it named one.
+    Merged(Option<&'a str>),
+}
+
+/// The branch names merges recorded for commits they brought in as a merged (non-first)
+/// parent, read from the merge messages on first use.
+pub struct MergedTipNames {
+    names: Vec<OnceCell<Vec<String>>>,
+}
+
+impl MergedTipNames {
+    pub fn new(arena: &CommitArena) -> Self {
+        Self {
+            names: (0..arena.commits.len()).map(|_| OnceCell::new()).collect(),
+        }
+    }
+
+    /// Branch names recorded for `idx` by the merges that took it in as a merged parent: the
+    /// tip of "feature/x" for "Merge branch 'feature/x'". Empty if no merge names it.
+    pub fn get(&self, arena: &CommitArena, idx: u32) -> &[String] {
+        self.names[idx as usize].get_or_init(|| {
+            let mut out: Vec<String> = Vec::new();
+            for &child in &arena.commits[idx as usize].children {
+                let merge = &arena.commits[child as usize];
+                let Some(pos) = merge.parents.iter().skip(1).position(|&p| p == idx) else {
+                    continue;
+                };
+                let message = merge.full_message.as_deref().unwrap_or(&merge.summary);
+                let recovered = recover_branch_name_for_parent(message, &merge.sha, pos + 1);
+                if let Some(branch) = recovered.branch
+                    && !out.contains(&branch)
+                {
+                    out.push(branch);
+                }
+            }
+            out
+        })
+    }
+
+    /// True if a merge recorded `idx` as the tip of a branch other than the walker's, so the
+    /// walker's lane must not run through it.
+    fn belongs_elsewhere(&self, arena: &CommitArena, idx: u32, walker: Walker) -> bool {
+        // Merges record the branch they brought in; only commits that some merge took in as a
+        // merged parent can carry a name.
+        let merged_parent = arena.commits[idx as usize].children.iter().any(|&c| {
+            arena.commits[c as usize].parents.iter().skip(1).any(|&p| p == idx)
+        });
+        if !merged_parent {
+            return false;
+        }
+        let names = match walker {
+            Walker::Trunk => return false,
+            _ => self.get(arena, idx),
+        };
+        if names.is_empty() {
+            return false;
+        }
+        let same = |recorded: &str, ours: &str| {
+            names_branch(recorded, ours) || names_branch(ours, recorded)
+        };
+        match walker {
+            Walker::Trunk => false,
+            Walker::Refs(refs) => !names.iter().any(|n| refs.iter().any(|r| same(n, r))),
+            Walker::Merged(Some(ours)) => !names.iter().any(|n| same(n, ours)),
+            Walker::Merged(None) => true,
+        }
+    }
 }
 
 /// Walks from `start_idx` towards the root along the spine (first parents, or second parents
-/// at `branch`'s foxtrot merges) until reaching a commit another lane owns.
+/// at `branch`'s foxtrot merges) until reaching a commit another lane owns, or one a merge
+/// recorded as another branch's tip. Returns the chain oldest -> newest and where it stopped.
 fn walk_spine_unclaimed(
     arena: &CommitArena,
     start_idx: u32,
     owner: &[Option<usize>],
     branch: Option<&str>,
+    walker: Walker,
+    tips: &MergedTipNames,
 ) -> (Vec<u32>, Option<u32>) {
     let mut chain = Vec::new();
     let mut curr = Some(start_idx);
     let mut stopped_at = None;
 
     while let Some(idx) = curr {
-        if owner[idx as usize].is_some() {
+        if owner[idx as usize].is_some()
+            || (idx != start_idx && tips.belongs_elsewhere(arena, idx, walker))
+        {
             stopped_at = Some(idx);
             break;
         }
@@ -134,11 +209,12 @@ fn walk_spine_unclaimed(
 /// Worklist that scans each container's merge commits (oldest -> newest) and turns
 /// unclaimed P2..Pn chains into ghost branches, extending an existing ghost when the
 /// chain continues a ghost of the same recovered name.
-struct GhostBuilder {
+struct GhostBuilder<'t> {
     worklist: VecDeque<usize>,
     in_worklist: Vec<bool>,
     processed_up_to: Vec<usize>,
     remote_refs: HashSet<String>,
+    tips: &'t MergedTipNames,
 }
 
 /// True if `name` (recovered from a merge message) names `container` itself, either directly
@@ -156,8 +232,8 @@ fn names_container(name: &str, container: &InternalContainer, remote_refs: &Hash
         })
 }
 
-impl GhostBuilder {
-    fn new(initial_containers: usize, arena: &CommitArena) -> Self {
+impl<'t> GhostBuilder<'t> {
+    fn new(initial_containers: usize, arena: &CommitArena, tips: &'t MergedTipNames) -> Self {
         Self {
             worklist: (0..initial_containers).collect(),
             in_worklist: vec![true; initial_containers],
@@ -168,6 +244,7 @@ impl GhostBuilder {
                 .iter()
                 .map(|(name, _)| name.clone())
                 .collect(),
+            tips,
         }
     }
 
@@ -261,11 +338,6 @@ impl GhostBuilder {
         }
 
         // Unclaimed P2..Pn -> Ghost branch
-        let (chain, fork_idx) = walk_first_parent_unclaimed(arena, pk_idx, owner);
-        if chain.is_empty() {
-            return;
-        }
-
         let merge_commit = &arena.commits[m_idx as usize];
         let merge_msg = merge_commit
             .full_message
@@ -283,6 +355,7 @@ impl GhostBuilder {
                 let message = recover_branch_name_for_parent(merge_msg, pk_sha, 1);
                 match message.target_hint {
                     Some(target) => RecoveredBranchName {
+                        branch: Some(target.clone()),
                         name: target,
                         pr_number: None,
                         target_hint: None,
@@ -295,6 +368,18 @@ impl GhostBuilder {
             }
             _ => recover_branch_name_for_parent(merge_msg, pk_sha, parent_pos),
         };
+
+        let (chain, fork_idx) = walk_spine_unclaimed(
+            arena,
+            pk_idx,
+            owner,
+            None,
+            Walker::Merged(recovered.branch.as_deref()),
+            self.tips,
+        );
+        if chain.is_empty() {
+            return;
+        }
 
         // "Merge branch 'main' of github.com:org/repo" into main: the P2 side is the same
         // branch's remote work, not a separate (deleted) branch.
@@ -362,6 +447,150 @@ impl GhostBuilder {
     }
 }
 
+/// The live branches still to be laid out, grouped by tip. `names` lists local branches first.
+struct LiveTip {
+    tip: u32,
+    names: Vec<String>,
+    /// The first-parent run the branch would claim if it went first.
+    path: Vec<u32>,
+    /// Set when this tip is a local branch behind its own remote-tracking twin (or the other
+    /// way round): the twin's lane carries it.
+    absorbed_into: Option<usize>,
+}
+
+/// `main` for `origin/main`; local names are returned as they are.
+fn short_ref_name<'a>(name: &'a str, remote_refs: &HashSet<String>) -> &'a str {
+    if remote_refs.contains(name) {
+        name.split_once('/').map_or(name, |(_, short)| short)
+    } else {
+        name
+    }
+}
+
+/// Orders the live branches so greedy first-parent claiming gives every lane the right start:
+///
+/// 1. A branch whose tip lies on another branch's first-parent run goes first, so a branch
+///    taken from another one starts at that branch's tip instead of swallowing it.
+/// 2. Otherwise the branch with the longer run goes first, so where two branches share commits
+///    that no trunk owns (one was taken from the other mid-way), the longer-lived one keeps them
+///    and the other forks from it. A long-lived integration branch keeps its history even
+///    though the feature branches taken from it are claimed alongside it.
+///
+/// A local branch and its remote-tracking twin, one behind the other, become one lane.
+fn order_live_tips(
+    arena: &CommitArena,
+    tips: &mut [LiveTip],
+    remote_refs: &HashSet<String>,
+) -> Vec<usize> {
+    let tip_of: HashMap<u32, usize> = tips.iter().enumerate().map(|(i, t)| (t.tip, i)).collect();
+
+    // Which tips lie on which runs (excluding each run's own tip).
+    let mut on_path: Vec<(usize, usize)> = Vec::new(); // (tip lying on the run, run's branch)
+    for (b, t) in tips.iter().enumerate() {
+        for &c in &t.path[..t.path.len().saturating_sub(1)] {
+            if let Some(&a) = tip_of.get(&c) {
+                on_path.push((a, b));
+            }
+        }
+    }
+
+    // Twins: a branch on its twin's run (local behind remote, or remote behind local).
+    let shares_name = |a: &LiveTip, b: &LiveTip| {
+        a.names.iter().any(|x| {
+            let x = short_ref_name(x, remote_refs);
+            b.names.iter().any(|y| short_ref_name(y, remote_refs) == x)
+        })
+    };
+    for &(a, b) in &on_path {
+        if shares_name(&tips[a], &tips[b]) {
+            let better = tips[a]
+                .absorbed_into
+                .is_none_or(|cur| tips[b].path.len() > tips[cur].path.len());
+            if better {
+                tips[a].absorbed_into = Some(b);
+            }
+        }
+    }
+    let root_of: Vec<usize> = (0..tips.len())
+        .map(|mut i| {
+            while let Some(next) = tips[i].absorbed_into {
+                i = next;
+            }
+            i
+        })
+        .collect();
+    let root = |i: usize| root_of[i];
+    for i in 0..tips.len() {
+        let r = root(i);
+        if r != i {
+            let names = std::mem::take(&mut tips[i].names);
+            for n in names {
+                if !tips[r].names.contains(&n) {
+                    tips[r].names.push(n);
+                }
+            }
+        }
+    }
+    for t in tips.iter_mut() {
+        // Local names first, so the lane is named after the local branch.
+        t.names.sort_by_key(|n| remote_refs.contains(n));
+    }
+
+    // Kahn's algorithm over "tip lies on run" constraints, longest run first among the ready.
+    let n = tips.len();
+    let mut blocked_by = vec![0usize; n];
+    let mut unblocks: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut seen: HashSet<(usize, usize)> = HashSet::new();
+    for &(a, b) in &on_path {
+        let (a, b) = (root(a), root(b));
+        if a != b && seen.insert((a, b)) {
+            blocked_by[b] += 1;
+            unblocks[a].push(b);
+        }
+    }
+    // Longest run first; on a tie, the one with more commits of its own (a branch that syncs
+    // from another has merges where the other has work), then the one that kept going longer.
+    let key = |i: usize| {
+        let t = &tips[i];
+        let own = t
+            .path
+            .iter()
+            .filter(|&&c| arena.commits[c as usize].parents.len() < 2)
+            .count();
+        (
+            t.path.len(),
+            own,
+            arena.commits[t.tip as usize].committer_time,
+            std::cmp::Reverse(t.names[0].clone()),
+            std::cmp::Reverse(i),
+        )
+    };
+    let roots: Vec<usize> = (0..n).filter(|&i| tips[i].absorbed_into.is_none()).collect();
+    let mut ready: BinaryHeap<_> = roots
+        .iter()
+        .filter(|&&i| blocked_by[i] == 0)
+        .map(|&i| key(i))
+        .collect();
+    let mut order = Vec::with_capacity(roots.len());
+    let mut done = vec![false; n];
+    while let Some((.., std::cmp::Reverse(i))) = ready.pop() {
+        if std::mem::replace(&mut done[i], true) {
+            continue;
+        }
+        order.push(i);
+        for &b in &unblocks[i] {
+            blocked_by[b] -= 1;
+            if blocked_by[b] == 0 {
+                ready.push(key(b));
+            }
+        }
+    }
+    // Constraints can't form a cycle (a tip is never above its own descendants), but never
+    // drop a branch if they somehow did.
+    order.extend(roots.into_iter().filter(|&i| !done[i]));
+    order
+}
+
 pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> ReconstructedGraph {
     let n = arena.commits.len();
     let mut owner: Vec<Option<usize>> = vec![None; n];
@@ -377,13 +606,45 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
         };
     }
 
+    let tips = MergedTipNames::new(arena);
+    let remote_refs: HashSet<String> = arena
+        .refs
+        .remote_branches
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+
     // 1. Trunk spines
     let trunks = select_trunks(arena, trunk_patterns);
-    for (name, tip_idx, refs) in trunks {
-        if owner[tip_idx as usize].is_some() {
+    for (name, local_tip, mut refs) in trunks {
+        if owner[local_tip as usize].is_some() {
             continue;
         }
-        let (chain, fork_idx) = walk_spine_unclaimed(arena, tip_idx, &owner, Some(&name));
+        // A remote-tracking twin ahead of a local trunk (fetched, not yet pulled) extends the
+        // trunk's lane instead of becoming a lane of its own.
+        let mut tip_idx = local_tip;
+        if !remote_refs.contains(&name) {
+            for (remote, r_tip) in &arena.refs.remote_branches {
+                if short_ref_name(remote, &remote_refs) != name || *r_tip == tip_idx {
+                    continue;
+                }
+                let mut curr = Some(*r_tip);
+                while let Some(idx) = curr {
+                    if idx == tip_idx || owner[idx as usize].is_some() {
+                        break;
+                    }
+                    curr = spine_parent(arena, idx, Some(&name));
+                }
+                if curr == Some(tip_idx) {
+                    tip_idx = *r_tip;
+                    if !refs.contains(remote) {
+                        refs.push(remote.clone());
+                    }
+                }
+            }
+        }
+        let (chain, fork_idx) =
+            walk_spine_unclaimed(arena, tip_idx, &owner, Some(&name), Walker::Trunk, &tips);
         if chain.is_empty() {
             continue;
         }
@@ -410,20 +671,70 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
         });
     }
 
-    // 2. Live non-trunk branches (local first, then remote)
-    let mut live_refs: Vec<(String, u32)> = Vec::new();
-    live_refs.extend(arena.refs.local_branches.iter().cloned());
-    live_refs.extend(arena.refs.remote_branches.iter().cloned());
-
-    for (name, tip_idx) in live_refs {
-        if let Some(existing_c) = owner[tip_idx as usize] {
-            if !containers[existing_c].refs.contains(&name) {
-                containers[existing_c].refs.push(name);
+    // 2. Live non-trunk branches (local first, then remote), one entry per tip.
+    let mut live: Vec<LiveTip> = Vec::new();
+    let mut live_at: HashMap<u32, usize> = HashMap::new();
+    let refs_iter = arena
+        .refs
+        .local_branches
+        .iter()
+        .chain(arena.refs.remote_branches.iter());
+    for (name, tip_idx) in refs_iter {
+        if let Some(existing_c) = owner[*tip_idx as usize] {
+            if !containers[existing_c].refs.contains(name) {
+                containers[existing_c].refs.push(name.clone());
             }
             continue;
         }
-        let (chain, fork_idx) = walk_spine_unclaimed(arena, tip_idx, &owner, Some(&name));
+        match live_at.get(tip_idx) {
+            Some(&i) => {
+                if !live[i].names.contains(name) {
+                    live[i].names.push(name.clone());
+                }
+            }
+            None => {
+                live_at.insert(*tip_idx, live.len());
+                live.push(LiveTip {
+                    tip: *tip_idx,
+                    names: vec![name.clone()],
+                    path: Vec::new(),
+                    absorbed_into: None,
+                });
+            }
+        }
+    }
+    for t in &mut live {
+        t.path = walk_spine_unclaimed(
+            arena,
+            t.tip,
+            &owner,
+            Some(&t.names[0]),
+            Walker::Refs(&t.names),
+            &tips,
+        )
+        .0;
+    }
+    let order = order_live_tips(arena, &mut live, &remote_refs);
+
+    for i in order {
+        let LiveTip { tip: tip_idx, names, .. } = &live[i];
+        let name = names[0].clone();
+        let (chain, fork_idx) = walk_spine_unclaimed(
+            arena,
+            *tip_idx,
+            &owner,
+            Some(&name),
+            Walker::Refs(names),
+            &tips,
+        );
         if chain.is_empty() {
+            if let Some(existing_c) = owner[*tip_idx as usize] {
+                for r in names {
+                    if !containers[existing_c].refs.contains(r) {
+                        containers[existing_c].refs.push(r.clone());
+                    }
+                }
+            }
             continue;
         }
         let c_idx = containers.len();
@@ -433,15 +744,15 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
         let parent_container = fork_idx.and_then(|f| owner[f as usize]);
         containers.push(InternalContainer {
             id: format!("live:{name}"),
-            display_name: name.clone(),
+            display_name: name,
             kind: BranchKind::Live,
             status: BranchStatus::Active,
             name_source: NameSource::Ref,
-            refs: vec![name],
+            refs: names.clone(),
             pr_number: None,
             parent_container,
             fork_commit_idx: fork_idx,
-            tip_commit_idx: tip_idx,
+            tip_commit_idx: *tip_idx,
             direct_merge_commit_idx: None,
             target_container: None,
             commit_indices: chain,
@@ -450,7 +761,7 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
     }
 
     // 3. Ghost branch reconstruction: follow P2..Pn of every merge on every container
-    let mut ghosts = GhostBuilder::new(containers.len(), arena);
+    let mut ghosts = GhostBuilder::new(containers.len(), arena, &tips);
     ghosts.drain(arena, &mut owner, &mut containers, &mut edges);
 
     // 4. Detached / leftover unclaimed commits (e.g. reachable only from tags or a detached
@@ -460,7 +771,8 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
         if owner[idx as usize].is_some() {
             continue;
         }
-        let (chain, fork_idx) = walk_first_parent_unclaimed(arena, idx, &owner);
+        let (chain, fork_idx) =
+            walk_spine_unclaimed(arena, idx, &owner, None, Walker::Merged(None), &tips);
         if chain.is_empty() {
             continue;
         }
@@ -487,6 +799,15 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
         });
         ghosts.enqueue_new(d_idx);
         ghosts.drain(arena, &mut owner, &mut containers, &mut edges);
+    }
+
+    // A lane can stop at a commit a merge recorded as another branch's tip before that branch's
+    // lane exists; now that every commit has an owner, point each lane at the lane it forks from.
+    for (c_idx, c) in containers.iter_mut().enumerate() {
+        c.parent_container = c
+            .fork_commit_idx
+            .and_then(|f| owner[f as usize])
+            .filter(|&p| p != c_idx);
     }
 
     // Compute per-commit position within its owning branch

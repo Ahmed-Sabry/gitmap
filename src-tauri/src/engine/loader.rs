@@ -38,6 +38,8 @@ pub struct RefInfo {
     pub head_commit: Option<u32>,
     pub local_branches: Vec<(String, u32)>,
     pub remote_branches: Vec<(String, u32)>,
+    /// Each remote's default branch (`origin/HEAD` -> `origin/main`), `origin` first.
+    pub default_branches: Vec<String>,
     pub tags: Vec<(String, u32)>,
     pub commit_refs: HashMap<u32, Vec<String>>,
     pub commit_tags: HashMap<u32, Vec<String>>,
@@ -77,6 +79,9 @@ pub struct RefSnapshot {
     pub head_oid: Option<ObjectId>,
     pub local_branches: Vec<(String, ObjectId)>,
     pub remote_branches: Vec<(String, ObjectId)>,
+    /// Each remote's default branch, from its `HEAD` symbolic ref (`origin/HEAD` ->
+    /// `origin/main`), `origin` first.
+    pub default_branches: Vec<String>,
     pub tags: Vec<(String, ObjectId)>,
 }
 
@@ -123,6 +128,9 @@ pub fn read_ref_snapshot(repo: &gix::Repository) -> RefSnapshot {
             for mut r in iter.flatten() {
                 let name = r.name().shorten().to_string();
                 if name.ends_with("/HEAD") {
+                    if let Some(target) = r.target().try_name() {
+                        snapshot.default_branches.push(target.shorten().to_string());
+                    }
                     continue;
                 }
                 if let Ok(id) = r.peel_to_id_in_place() {
@@ -144,6 +152,9 @@ pub fn read_ref_snapshot(repo: &gix::Repository) -> RefSnapshot {
             }
         }
     }
+    snapshot
+        .default_branches
+        .sort_by_key(|name| (!name.starts_with("origin/"), name.clone()));
     snapshot
 }
 
@@ -374,6 +385,7 @@ pub fn build_arena(
             head_commit,
             local_branches,
             remote_branches,
+            default_branches: snapshot.default_branches.clone(),
             tags,
             commit_refs,
             commit_tags,

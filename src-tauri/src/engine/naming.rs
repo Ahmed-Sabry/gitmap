@@ -10,6 +10,10 @@ pub struct RecoveredBranchName {
     pub pr_number: Option<u64>,
     pub target_hint: Option<String>,
     pub source: NameSource,
+    /// The branch name exactly as the merge recorded it (`fix/a` for "Merge pull request #7 from
+    /// org/fix/a"), when the message names one. `None` for fallbacks and messages that only
+    /// carry a title (Azure DevOps).
+    pub branch: Option<String>,
     /// The merged side came from a remote (`… of <url>` or `remote-tracking branch`), i.e. the
     /// merge was made by `git pull` or a fetch-then-merge.
     pub from_remote: bool,
@@ -75,6 +79,7 @@ pub fn recover_branch_name_for_parent(
                 pr_number: None,
                 target_hint: caps.get(4).map(|m| m.as_str().to_string()),
                 source: NameSource::MergeMessage,
+                branch: Some(name.to_string()),
                 from_remote: remote_tracking || caps.get(3).is_some(),
             };
         }
@@ -97,6 +102,7 @@ pub fn recover_branch_name(message: &str, fallback_sha: &str) -> RecoveredBranch
             pr_number: pr,
             target_hint: None,
             source: NameSource::MergeMessage,
+            branch: Some(branch.to_string()),
             from_remote: false,
         };
     }
@@ -112,6 +118,7 @@ pub fn recover_branch_name(message: &str, fallback_sha: &str) -> RecoveredBranch
             pr_number: pr,
             target_hint: None,
             source: NameSource::MergeMessage,
+            branch: Some(branch.to_string()),
             from_remote: false,
         };
     }
@@ -127,6 +134,7 @@ pub fn recover_branch_name(message: &str, fallback_sha: &str) -> RecoveredBranch
             pr_number: pr,
             target_hint: None,
             source: NameSource::MergeMessage,
+            branch: None,
             from_remote: false,
         };
     }
@@ -139,6 +147,7 @@ pub fn recover_branch_name(message: &str, fallback_sha: &str) -> RecoveredBranch
             pr_number: None,
             target_hint,
             source: NameSource::MergeMessage,
+            branch: Some(branch.to_string()),
             from_remote: caps.get(2).is_some(),
         };
     }
@@ -152,6 +161,7 @@ pub fn recover_branch_name(message: &str, fallback_sha: &str) -> RecoveredBranch
             pr_number: None,
             target_hint,
             source: NameSource::MergeMessage,
+            branch: Some(branch.to_string()),
             from_remote: true,
         };
     }
@@ -162,6 +172,7 @@ pub fn recover_branch_name(message: &str, fallback_sha: &str) -> RecoveredBranch
         pr_number: None,
         target_hint: None,
         source: NameSource::Fallback,
+        branch: None,
         from_remote: false,
     }
 }

@@ -5,7 +5,8 @@
 //! ```
 //!
 //! Reports the median over `runs` (default 5) for: opening the repository, loading the commit
-//! arena, branch reconstruction, merge classification, building the `get_graph` payload (which
+//! arena, branch reconstruction, merge classification, finding branches merged without a merge
+//! commit (contained, squashed, rebased), building the `get_graph` payload (which
 //! includes layout) and serializing it to JSON, for the full history and for a 3-month window.
 //! This covers the Rust side of the PRD §10 targets; IPC transfer and frontend decoding and
 //! rendering come on top.
@@ -14,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use gitmap_lib::engine::classify::classify_graph;
 use gitmap_lib::engine::graph_payload;
+use gitmap_lib::engine::integration::detect_integrations;
 use gitmap_lib::engine::loader::{load_from_repo, open_repo};
 use gitmap_lib::engine::reconstruct::reconstruct_branches;
 use gitmap_lib::engine::trunk::default_trunk_patterns;
@@ -48,6 +50,7 @@ fn main() {
         "load commit arena",
         "reconstruct branches",
         "classify merges",
+        "find squash/rebase merges",
     ];
     let mut stages: Vec<Vec<Duration>> = vec![Vec::new(); stage_names.len()];
     let mut payload_build: Vec<Vec<Duration>> = vec![Vec::new(); windows.len()];
@@ -69,8 +72,12 @@ fn main() {
         stages[2].push(t.elapsed());
 
         let t = Instant::now();
-        let merge_types = classify_graph(&arena, &mut graph, now_ts());
+        let mut merge_types = classify_graph(&arena, &mut graph, now_ts());
         stages[3].push(t.elapsed());
+
+        let t = Instant::now();
+        detect_integrations(&repo, &arena, &mut graph, &mut merge_types);
+        stages[4].push(t.elapsed());
 
         let mut sizes = Vec::new();
         for (i, (_, window)) in windows.iter().enumerate() {
@@ -82,6 +89,12 @@ fn main() {
             let json = serde_json::to_vec(&payload).expect("serialize payload");
             payload_json[i].push(t.elapsed());
             sizes.push((payload.window_commits, payload.branches.len(), json.len()));
+        }
+        if std::env::var_os("BENCH_LANES").is_some() && shape.is_none() {
+            for c in graph.containers.iter().filter(|c| c.kind != gitmap_lib::models::BranchKind::Ghost) {
+                let parent = c.parent_container.map_or("-", |p| graph.containers[p].display_name.as_str());
+                println!("{:?} {:?} {} ({} commits, from {parent})", c.kind, c.status, c.display_name, c.commit_indices.len());
+            }
         }
         shape = Some((arena.commits.len(), graph.containers.len(), sizes));
 

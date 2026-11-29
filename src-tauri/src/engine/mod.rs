@@ -1,5 +1,6 @@
 pub mod classify;
 pub mod diff;
+pub mod integration;
 pub mod layout;
 pub mod lineage;
 pub mod loader;
@@ -13,6 +14,7 @@ use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::engine::classify::classify_graph;
+use crate::engine::integration::detect_integrations;
 use crate::engine::layout::compute_layout;
 use crate::engine::lineage::compute_lineage;
 use crate::engine::loader::{load_from_repo, open_repo, read_ref_snapshot, CommitArena};
@@ -48,15 +50,19 @@ fn current_unix_ts() -> i64 {
         .unwrap_or(0)
 }
 
-/// Reconstructs branches and classifies merges. A branch is stale when its tip is older than
-/// the threshold relative to `now_ts` (the wall clock unless a reference time is pinned).
+/// Reconstructs branches, classifies merges and finds branches whose work reached a trunk
+/// without a merge commit (contained, squashed, rebased). A branch is stale when its tip is
+/// older than the threshold relative to `now_ts` (the wall clock unless a reference time is
+/// pinned).
 fn analyze(
+    repo: &gix::Repository,
     arena: &CommitArena,
     patterns: &[String],
     now_ts: i64,
 ) -> (ReconstructedGraph, Vec<MergeType>) {
     let mut reconstructed = reconstruct_branches(arena, patterns);
-    let commit_merge_types = classify_graph(arena, &mut reconstructed, now_ts);
+    let mut commit_merge_types = classify_graph(arena, &mut reconstructed, now_ts);
+    detect_integrations(repo, arena, &mut reconstructed, &mut commit_merge_types);
     (reconstructed, commit_merge_types)
 }
 
@@ -82,7 +88,7 @@ impl RepoEngine {
         let arena = load_from_repo(&repo, path, max_commits)?;
         let patterns = trunk_patterns.unwrap_or_else(default_trunk_patterns);
         let now_ts = reference_ts.unwrap_or_else(current_unix_ts);
-        let (reconstructed, commit_merge_types) = analyze(&arena, &patterns, now_ts);
+        let (reconstructed, commit_merge_types) = analyze(&repo, &arena, &patterns, now_ts);
 
         Ok(Self {
             repo_id,
@@ -102,8 +108,12 @@ impl RepoEngine {
 
     pub fn set_trunk_patterns(&mut self, patterns: Vec<String>) {
         self.trunk_patterns = patterns;
-        let (reconstructed, commit_merge_types) =
-            analyze(&self.arena, &self.trunk_patterns, self.now_ts());
+        let (reconstructed, commit_merge_types) = analyze(
+            &self.repo.to_thread_local(),
+            &self.arena,
+            &self.trunk_patterns,
+            self.now_ts(),
+        );
         self.reconstructed = reconstructed;
         self.commit_merge_types = commit_merge_types;
     }

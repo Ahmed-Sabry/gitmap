@@ -3,7 +3,7 @@ use std::collections::{HashSet, VecDeque};
 use crate::engine::loader::CommitArena;
 use crate::engine::reconstruct::ReconstructedGraph;
 use crate::models::{
-    BranchKind, LineageBranch, LineageDestination, LineageDirectTarget, LineageInfo, LineageOrigin,
+    BranchKind, BranchStatus, LineageBranch, LineageDestination, LineageDirectTarget, LineageInfo, LineageOrigin,
     LineageReach, MergeType,
 };
 
@@ -122,8 +122,17 @@ pub fn compute_lineage(
         .iter()
         .filter(|e| {
             e.from_container == c_idx
-                && e.merge_type == MergeType::ForwardMerge
-                && reaches(e.merge_commit_idx)
+                && match e.merge_type {
+                    MergeType::ForwardMerge => reaches(e.merge_commit_idx),
+                    // The branch's patch landed as a new commit (squash, rebase): the commit is
+                    // merged if it is part of what landed. Name-based squash guesses don't count.
+                    MergeType::SquashInferred => {
+                        e.is_inferred
+                            && container.status == BranchStatus::Merged
+                            && reaches(e.source_tip_idx)
+                    }
+                    _ => false,
+                }
         })
         .min_by_key(|e| arena.commits[e.merge_commit_idx as usize].committer_time);
 
