@@ -22,5 +22,19 @@ npm run tauri dev
 
 ```bash
 npm run build
+npm test
 cd src-tauri && cargo test
 ```
+
+### UI tests
+
+Browser tests drive the real UI against the real engine (fixture repositories built at startup). Playwright starts both servers itself:
+
+```bash
+npm run e2e                 # all tests, Chromium and WebKit
+npx playwright test --project=chromium e2e/map.spec.ts
+npm run e2e:coverage        # every interaction in e2e/interactions.ts has a test
+npm run e2e:update          # refresh the map's reference screenshots after an intended change
+```
+
+WebKit needs `npx playwright install webkit` once. Reference screenshots are taken on Linux (CI); on other systems run the suite with `--grep-invert` on the screenshot tests or expect pixel differences.
