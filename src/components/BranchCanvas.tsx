@@ -1,4 +1,3 @@
-import { Clock, FolderGit2, Maximize2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildSceneGeometry } from "../canvas/layoutGeometry";
 import { getMinimapTransform, minimapToWorld } from "../canvas/layers/minimap";
@@ -19,6 +18,8 @@ import {
   zoomAtPoint,
 } from "../canvas/viewport";
 import { useGitMapStore } from "../store/useGitMapStore";
+import { CanvasHud } from "./CanvasHud";
+import { EmptyState } from "./EmptyState";
 import { FONT_MONO, FONT_SANS } from "../theme/canvasTheme";
 
 interface BranchCanvasProps {
@@ -27,6 +28,7 @@ interface BranchCanvasProps {
 
 const MINIMAP_W = 196;
 const MINIMAP_H = 112;
+const ZOOM_STEP = 1.2;
 const CANVAS_FONTS = [
   `400 11px ${FONT_SANS}`,
   `600 11px ${FONT_SANS}`,
@@ -370,6 +372,13 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     setMinimapDrag(false);
   };
 
+  const fitAll = useCallback(() => {
+    if (scene.branches.length === 0) return;
+    const fitted = fitRectInViewport(scene.worldBounds, size.width, size.height, 48);
+    setVp(fitted);
+    setZoomPercent(fitted.zoom * 100);
+  }, [scene, size.width, size.height, setZoomPercent]);
+
   // Keyboard navigation along branch commits, fork parent, merge target
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -383,12 +392,8 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
         void selectCommit(null);
         return;
       }
-      if (e.key === "f" || e.key === "F") {
-        if (scene.branches.length > 0) {
-          const fitted = fitRectInViewport(scene.worldBounds, size.width, size.height, 48);
-          setVp(fitted);
-          setZoomPercent(fitted.zoom * 100);
-        }
+      if ((e.key === "f" || e.key === "F") && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        fitAll();
         return;
       }
       if (!selectedCommitSha || !graph) return;
@@ -426,58 +431,17 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     size.width,
     size.height,
     selectCommit,
-    setZoomPercent,
+    fitAll,
   ]);
 
   if (!graph) {
     return (
-      <main className="flex flex-1 flex-col items-center justify-center bg-slate-950 p-8 text-center">
-        <div className="w-full max-w-lg rounded-xl border border-slate-800 bg-slate-900/70 p-8 shadow-2xl">
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-lg bg-sky-500/10 text-sky-400">
-            <FolderGit2 className="h-6 w-6" />
-          </div>
-          <h1 className="text-base font-semibold text-slate-100">
-            GitMap — Branch &amp; Lineage Explorer
-          </h1>
-          <p className="mt-2 text-xs leading-relaxed text-slate-400">
-            Open any local Git repository to reconstruct deleted branch
-            containers into horizontal swimlanes and inspect commit lineage
-            without modifying <code className="text-slate-300">.git</code>.
-          </p>
-          <button
-            type="button"
-            onClick={onOpenRepo}
-            disabled={loading}
-            className="mt-5 inline-flex items-center gap-2 rounded-md bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-sky-400 disabled:opacity-50"
-          >
-            {loading ? "Opening Repository..." : "Open Local Repository"}
-          </button>
-
-          {recentRepos.length > 0 && (
-            <div className="mt-6 border-t border-slate-800 pt-4 text-left">
-              <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                <Clock className="h-3.5 w-3.5" />
-                Recent Repositories
-              </div>
-              <div className="space-y-1">
-                {recentRepos.map((r) => (
-                  <button
-                    key={r.path}
-                    type="button"
-                    onClick={() => void openRepository(r.path)}
-                    className="flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-xs transition hover:bg-slate-800/80"
-                  >
-                    <span className="font-medium text-slate-200">{r.name}</span>
-                    <span className="max-w-[260px] truncate font-mono text-[11px] text-slate-500">
-                      {r.path}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      </main>
+      <EmptyState
+        loading={loading}
+        recentRepos={recentRepos}
+        onOpenRepo={onOpenRepo}
+        onOpenRecent={(path) => void openRepository(path)}
+      />
     );
   }
 
@@ -507,11 +471,12 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
       />
 
       {/* Minimap */}
-      <div className="pointer-events-auto absolute bottom-3 left-3 overflow-hidden rounded-lg border border-slate-700/80 shadow-lg">
+      <div className="pointer-events-auto absolute bottom-3 left-3 overflow-hidden rounded-[6px] border border-hairline-strong bg-surface shadow-[0_8px_24px_-12px_rgb(0_0_0/0.4)]">
         <canvas
           ref={minimapRef}
           width={MINIMAP_W}
           height={MINIMAP_H}
+          aria-label="Overview map: press or drag to move the view"
           onPointerDown={handleMinimapPointerDown}
           onPointerMove={handleMinimapPointerMove}
           onPointerUp={endMinimapDrag}
@@ -521,34 +486,14 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
         />
       </div>
 
-      {/* Fit & Legend */}
-      <div className="absolute bottom-3 right-3 flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/85 px-3 py-1.5 text-[11px] text-slate-300 backdrop-blur">
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-indigo-400" />
-          Trunk
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-emerald-400" />
-          Merged
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-amber-400" />
-          Active
-        </span>
-        <button
-          type="button"
-          onClick={() => {
-            const fitted = fitRectInViewport(scene.worldBounds, size.width, size.height, 48);
-            setVp(fitted);
-            setZoomPercent(fitted.zoom * 100);
-          }}
-          title="Fit graph (F)"
-          className="ml-1 inline-flex items-center gap-1 rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-200 hover:bg-slate-700"
-        >
-          <Maximize2 className="h-3 w-3" />
-          Fit
-        </button>
-      </div>
+      <CanvasHud
+        className="absolute right-3 bottom-3"
+        zoomPercent={zoomPercent}
+        onZoomIn={() => setZoomPercent(zoomPercent * ZOOM_STEP)}
+        onZoomOut={() => setZoomPercent(zoomPercent / ZOOM_STEP)}
+        onResetZoom={() => setZoomPercent(100)}
+        onFit={fitAll}
+      />
     </main>
   );
 }
