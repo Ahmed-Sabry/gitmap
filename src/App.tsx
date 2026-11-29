@@ -10,7 +10,8 @@ import { LineageSpotlight } from "./components/LineageSpotlight";
 import { Toolbar } from "./components/Toolbar";
 import { TrunkSettingsModal } from "./components/TrunkSettingsModal";
 import { IconButton } from "./components/ui/IconButton";
-import { cx } from "./components/ui/styles";
+import { cx, FOCUS_RING } from "./components/ui/styles";
+import { friendlyError } from "./errorMessages";
 import { hasModKey } from "./platform";
 import { useGitMapStore } from "./store/useGitMapStore";
 
@@ -20,6 +21,9 @@ export function App() {
   const refreshCurrentRepo = useGitMapStore((s) => s.refreshCurrentRepo);
   const error = useGitMapStore((s) => s.error);
   const clearError = useGitMapStore((s) => s.clearError);
+  const errorPath = useGitMapStore((s) => s.errorPath);
+  const recentRepos = useGitMapStore((s) => s.recentRepos);
+  const removeRecentRepo = useGitMapStore((s) => s.removeRecentRepo);
   const theme = useGitMapStore((s) => s.theme);
   const notice = useGitMapStore((s) => s.notice);
   const clearNotice = useGitMapStore((s) => s.clearNotice);
@@ -98,9 +102,14 @@ export function App() {
       <Toolbar onOpenRepo={handleOpenRepo} />
 
       {error && (
-        <Banner tone="error" onDismiss={clearError}>
-          {error}
-        </Banner>
+        <ErrorBanner
+          error={error}
+          path={errorPath}
+          isRecent={errorPath !== null && recentRepos.some((r) => r.path === errorPath)}
+          onChooseAnother={() => void handleOpenRepo()}
+          onRemoveRecent={() => errorPath && void removeRecentRepo(errorPath)}
+          onDismiss={clearError}
+        />
       )}
 
       {notice && (
@@ -122,14 +131,58 @@ export function App() {
   );
 }
 
+function ErrorBanner({
+  error,
+  path,
+  isRecent,
+  onChooseAnother,
+  onRemoveRecent,
+  onDismiss,
+}: {
+  error: string;
+  path: string | null;
+  isRecent: boolean;
+  onChooseAnother: () => void;
+  onRemoveRecent: () => void;
+  onDismiss: () => void;
+}) {
+  const e = friendlyError(error, path);
+  const action = "h-6 shrink-0 rounded-[4px] px-2 text-[11px] font-medium underline-offset-2 hover:bg-diff-del-ink/10 hover:underline";
+  return (
+    <Banner
+      tone="error"
+      onDismiss={onDismiss}
+      actions={
+        <>
+          {isRecent && (
+            <button type="button" onClick={onRemoveRecent} className={cx(action, FOCUS_RING)}>
+              Remove from recent
+            </button>
+          )}
+          {e.canChooseAnother && (
+            <button type="button" onClick={onChooseAnother} className={cx(action, FOCUS_RING)}>
+              Choose another folder
+            </button>
+          )}
+        </>
+      }
+    >
+      <span>{e.title}</span>
+      {e.detail && <span className="ml-2 font-mono text-[10.5px]">{e.detail}</span>}
+    </Banner>
+  );
+}
+
 /** A slim strip under the toolbar for a failure (`error`) or an explanation (`notice`). */
 function Banner({
   tone,
   onDismiss,
+  actions,
   children,
 }: {
   tone: "error" | "notice";
   onDismiss: () => void;
+  actions?: ReactNode;
   children: ReactNode;
 }) {
   const Icon = tone === "error" ? AlertTriangle : Info;
@@ -145,6 +198,7 @@ function Banner({
     >
       <Icon className={cx("h-3.5 w-3.5 shrink-0", tone === "notice" && "text-ink-muted")} />
       <span className="min-w-0 flex-1">{children}</span>
+      {actions}
       <IconButton label="Dismiss" size="sm" onClick={onDismiss}>
         <X />
       </IconButton>
@@ -159,7 +213,11 @@ function Banner({
 function DropFrame({ paths }: { paths: string[] }) {
   const name = paths[0].replace(/[\\/]+$/, "").split(/[\\/]/).pop() || paths[0];
   return (
-    <div aria-hidden className="pointer-events-none fixed inset-0 z-[60] bg-canvas/55 p-2">
+    <div
+      aria-hidden
+      data-testid="drop-frame"
+      className="pointer-events-none fixed inset-0 z-[60] bg-canvas/55 p-2"
+    >
       <div className="flex h-full w-full items-center justify-center rounded-[8px] border border-dashed border-accent bg-accent/[0.04]">
         <div className="flex items-center gap-2.5 rounded-[6px] border border-hairline-strong bg-elevated px-3.5 py-2.5 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.45)]">
           <FolderOpen className="h-4 w-4 shrink-0 text-accent" />

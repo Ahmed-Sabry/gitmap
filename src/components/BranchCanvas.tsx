@@ -43,10 +43,22 @@ const CANVAS_FONTS = [
   `500 10px ${FONT_MONO}`,
 ];
 
+/**
+ * Fields, menus, radio groups and dialogs handle their own keys; the map's shortcuts must not
+ * also fire from inside them (e.g. ←/→ in the time-window control).
+ */
+function isOwnKeyTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return !!target.closest(
+    'input, textarea, select, [contenteditable="true"], [role="radiogroup"], [role="listbox"], [role="menu"], [role="dialog"], [role="combobox"]',
+  );
+}
+
 export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   const graph = useGitMapStore((s) => s.graph);
   const recentRepos = useGitMapStore((s) => s.recentRepos);
   const openRepository = useGitMapStore((s) => s.openRepository);
+  const removeRecentRepo = useGitMapStore((s) => s.removeRecentRepo);
   const selectedCommitSha = useGitMapStore((s) => s.selectedCommitSha);
   const lineage = useGitMapStore((s) => s.lineage);
   const filters = useGitMapStore((s) => s.filters);
@@ -217,6 +229,12 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
             return pc ? toPage(pc.x, pc.y) : null;
           },
           commitShas: () => scene.commits.map((c) => c.commit.sha),
+          commits: () =>
+            scene.commits.map((c) => ({
+              sha: c.commit.sha,
+              summary: c.commit.summary,
+              branchId: c.commit.owning_branch_id,
+            })),
           laneIds: () => scene.branches.map((b) => b.branch.id),
           lanePoint: (id) => {
             const pb = scene.branchById.get(id);
@@ -226,6 +244,23 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
             const y = pb.rect.y + pb.rect.height / 2;
             const x = first ? Math.max(pb.rect.x + 4, first.x - 24) : pb.rect.x + pb.rect.width / 2;
             return toPage(x, y);
+          },
+          emptyPoint: () => {
+            const rect = canvas.getBoundingClientRect();
+            for (let sy = RULER_HEIGHT + 30; sy < size.height * 0.6; sy += 23) {
+              for (let sx = 40; sx < size.width - 40; sx += 37) {
+                const w = screenToWorld(vp, sx, sy);
+                const near = hitTestCommit(scene, w.x, w.y, 40 / vp.zoom);
+                if (near || hitTestBranch(scene, w.x, w.y)) continue;
+                const hit = document.elementFromPoint(rect.left + sx, rect.top + sy);
+                if (hit === canvas) return { x: rect.left + sx, y: rect.top + sy };
+              }
+            }
+            return null;
+          },
+          pillPoint: (id) => {
+            const pos = scene.branchById.get(id)?.collapsedPillPos;
+            return pos ? toPage(pos.x, pos.y) : null;
           },
           hovered: { commitSha: hoveredCommitSha, branchId: hoveredBranchId },
           frames: (window.__gitmapCanvas?.frames ?? 0) + 1,
@@ -437,12 +472,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   // Keyboard navigation along branch commits, fork parent, merge target
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
-      ) {
-        return;
-      }
+      if (e.defaultPrevented || isOwnKeyTarget(e.target)) return;
       if (e.key === "Escape") {
         void selectCommit(null);
         return;
@@ -496,6 +526,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
         recentRepos={recentRepos}
         onOpenRepo={onOpenRepo}
         onOpenRecent={(path) => void openRepository(path)}
+        onRemoveRecent={(path) => void removeRecentRepo(path)}
       />
     );
   }

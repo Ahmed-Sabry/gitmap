@@ -51,6 +51,19 @@ async function saveRecentRepo(repo: RecentRepo): Promise<RecentRepo[]> {
   }
 }
 
+async function removeRecentRepoFromStore(path: string): Promise<RecentRepo[] | null> {
+  try {
+    const store = await load(STORE_FILE);
+    const existing = (await store.get<RecentRepo[]>("recentRepos")) ?? [];
+    const updated = existing.filter((r) => r.path !== path);
+    await store.set("recentRepos", updated);
+    await store.save();
+    return updated;
+  } catch {
+    return null;
+  }
+}
+
 async function readTrunkPatterns(repoPath: string): Promise<string[] | null> {
   try {
     const store = await load(STORE_FILE);
@@ -103,8 +116,11 @@ interface GitMapState {
   theme: "dark" | "light";
   loading: boolean;
   error: string | null;
+  /** The folder whose opening produced `error`, so the banner can offer what to do next. */
+  errorPath: string | null;
 
   loadRecentRepos: () => Promise<void>;
+  removeRecentRepo: (path: string) => Promise<void>;
   openRepository: (path: string) => Promise<void>;
   refreshCurrentRepo: () => Promise<void>;
   setTimeWindow: (window: TimeWindow) => Promise<void>;
@@ -158,14 +174,23 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   theme: "dark",
   loading: false,
   error: null,
+  errorPath: null,
 
   loadRecentRepos: async () => {
     const recents = await readRecentRepos();
     set({ recentRepos: recents });
   },
 
+  removeRecentRepo: async (path: string) => {
+    const updated = await removeRecentRepoFromStore(path);
+    set({
+      recentRepos: updated ?? get().recentRepos.filter((r) => r.path !== path),
+      ...(get().errorPath === path ? { error: null, errorPath: null } : {}),
+    });
+  },
+
   openRepository: async (path: string) => {
-    set({ loading: true, error: null, notice: null });
+    set({ loading: true, error: null, errorPath: null, notice: null });
     try {
       const savedPatterns = await readTrunkPatterns(path);
       const summary = await invoke<RepoSummary>("open_repository", {
@@ -214,6 +239,7 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
       set({
         loading: false,
         error: err instanceof Error ? err.message : String(err),
+        errorPath: path,
       });
     }
   },
@@ -428,6 +454,11 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
 
   toggleSidebar: () => set({ isSidebarOpen: !get().isSidebarOpen }),
 
-  clearError: () => set({ error: null }),
+  clearError: () => set({ error: null, errorPath: null }),
   clearNotice: () => set({ notice: null }),
 }));
+
+// The e2e tests read selection and view state from the store (see e2e/support/app.ts).
+if (import.meta.env.MODE === "e2e") {
+  (window as unknown as { __gitmapStore: typeof useGitMapStore }).__gitmapStore = useGitMapStore;
+}

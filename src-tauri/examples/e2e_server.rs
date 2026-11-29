@@ -12,7 +12,7 @@
 //! The fixture repositories are built deterministically at startup (fixed authors and
 //! timestamps, so SHAs are stable) and opened by virtual paths such as `/fixtures/showcase`.
 //! Other endpoints:
-//! - `POST /reset` reopens every session with default trunk patterns (test isolation).
+//! - `POST /reset` closes every session and rebuilds the `live` fixture (test isolation).
 //! - `POST /fixture/<name>/commit` adds a commit to a fixture repo (live reload tests).
 //! - `GET /health` answers once the fixtures are built.
 
@@ -58,6 +58,7 @@ fn main() {
             repo: build_showcase(),
         },
     );
+    fixtures.insert("live".to_string(), Fixture { repo: build_live() });
     fixtures.insert(
         "many-branches".to_string(),
         Fixture {
@@ -155,6 +156,15 @@ fn build_showcase() -> FixtureRepo {
     r.checkout("main");
     r.merge_no_ff("feature/search", "Merge branch 'feature/search'");
 
+    // The same short-lived branch name used twice, both deleted: the index groups them.
+    for (i, fix) in ["Fix a typo in the guide", "Fix another typo in the guide"].iter().enumerate() {
+        r.branch("fix/typo");
+        r.commit_file("docs/guide.md", &format!("# Guide{}\n", "!".repeat(i + 1)), fix);
+        r.checkout("main");
+        r.merge_no_ff("fix/typo", "Merge branch 'fix/typo'");
+        r.delete_branch("fix/typo");
+    }
+
     // Release branch, part of the trunk.
     r.branch("release/1.1");
     r.commit_file(
@@ -176,12 +186,33 @@ fn build_showcase() -> FixtureRepo {
         "export const widgets = [\"commits\"];\n",
         "Add a commits widget",
     );
+    r.commit_file(
+        "src/dashboard.ts",
+        "export const widgets = [\"commits\", \"branches\"];\n",
+        "Add a branches widget",
+    );
+    r.commit_file(
+        "src/dashboard.css",
+        ".widget {\n  padding: 8px;\n}\n",
+        "Style the widgets",
+    );
     r.checkout("main");
     r.commit_file(
         "README.md",
         "# Showcase\n\nA fixture repository for GitMap's UI tests.\n\nSee docs/guide.md.\n",
         "Link the guide from the README",
     );
+    r
+}
+
+/// A small repository the live-reload tests add commits to; rebuilt by `POST /reset`.
+fn build_live() -> FixtureRepo {
+    let mut r = FixtureRepo::new_named("live");
+    r.commit_file("README.md", "# Live\n", "Initial commit");
+    r.branch("feature/watch");
+    r.commit_file("watch.txt", "1\n", "Start watching");
+    r.checkout("main");
+    r.merge_no_ff("feature/watch", "Merge branch 'feature/watch'");
     r
 }
 
@@ -268,6 +299,7 @@ fn route(method: &str, path: &str, args: Value, state: &Shared) -> (u16, Value) 
     }
     if method == "POST" && path == "/reset" {
         st.sessions.clear();
+        st.fixtures.insert("live".to_string(), Fixture { repo: build_live() });
         return (200, json!("ok"));
     }
     if let Some(rest) = path.strip_prefix("/fixture/")

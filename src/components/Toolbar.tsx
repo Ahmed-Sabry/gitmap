@@ -144,7 +144,7 @@ export function Toolbar({ onOpenRepo }: ToolbarProps) {
       <div data-tauri-drag-region className="flex items-center justify-end gap-1.5">
         <SegmentedControl
           label="Time window"
-          options={TIME_WINDOWS}
+          options={summary ? TIME_WINDOWS : TIME_WINDOWS.map((o) => ({ ...o, disabled: true }))}
           value={timeWindow.kind === "custom" ? null : timeWindow.kind}
           onChange={(kind) => void setTimeWindow({ kind })}
         />
@@ -249,6 +249,7 @@ function RepoSwitcher({ onOpenRepo }: { onOpenRepo: () => void }) {
 export function FiltersPopover() {
   const filters = useGitMapStore((s) => s.filters);
   const toggleFilter = useGitMapStore((s) => s.toggleFilter);
+  const hasRepo = useGitMapStore((s) => s.summary !== null);
   const activeKeys = DECLUTTER_FILTERS.filter((f) => filters[f.key]).map((f) => f.key);
 
   return (
@@ -263,8 +264,9 @@ export function FiltersPopover() {
           aria-label={
             activeKeys.length > 0 ? `Filters, ${activeKeys.length} active` : "Filters"
           }
+          disabled={!hasRepo}
           className={cx(
-            "inline-flex h-7 items-center gap-1.5 rounded-[5px] px-2 text-[11px] font-medium transition-colors hover:bg-hover hover:text-ink",
+            "inline-flex h-7 items-center gap-1.5 rounded-[5px] px-2 text-[11px] font-medium transition-colors hover:bg-hover hover:text-ink disabled:pointer-events-none disabled:opacity-40",
             activeKeys.length > 0 || open ? "text-ink" : "text-ink-secondary",
             open && "bg-hover",
             FOCUS_RING,

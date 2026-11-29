@@ -1,5 +1,14 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import type { CanvasProbe } from "../../src/e2e/canvasProbe";
+import type { useGitMapStore } from "../../src/store/useGitMapStore";
+
+type StoreState = ReturnType<typeof useGitMapStore.getState>;
+
+declare global {
+  interface Window {
+    __gitmapStore: typeof useGitMapStore;
+  }
+}
 
 export const ENGINE_URL = "http://127.0.0.1:1430";
 
@@ -7,9 +16,10 @@ export const ENGINE_URL = "http://127.0.0.1:1430";
 export const FIXTURES = {
   showcase: "/fixtures/showcase",
   manyBranches: "/fixtures/many-branches",
+  live: "/fixtures/live",
 } as const;
 
-type ProbeData = Omit<CanvasProbe, "commitPoint" | "commitShas" | "laneIds" | "lanePoint">;
+type ProbeData = Omit<CanvasProbe, "commitPoint" | "commitShas" | "commits" | "laneIds" | "lanePoint" | "pillPoint" | "emptyPoint">;
 
 /** Drives the GitMap window: opening repositories, the canvas, and the Tauri stand-in. */
 export class GitMapApp {
@@ -25,7 +35,20 @@ export class GitMapApp {
   async waitForMap() {
     await expect(this.page.getByRole("navigation", { name: "Branches" })).toBeVisible();
     await this.page.waitForFunction(() => (window.__gitmapCanvas?.commitShas().length ?? 0) > 0);
-    await this.settle();
+    await this.still();
+  }
+
+  /** Waits until panels have stopped sliding and the view has stopped moving. */
+  async still() {
+    let last = "";
+    for (let i = 0; i < 50; i++) {
+      await this.settle();
+      const p = await this.probe();
+      const now = JSON.stringify([p.size, p.viewport]);
+      if (now === last) return;
+      last = now;
+      await this.page.waitForTimeout(80);
+    }
   }
 
   async queueDialog(result: string | null) {
@@ -36,14 +59,8 @@ export class GitMapApp {
     await this.page.evaluate(([e, p]) => window.__gitmapE2E.emit(e as string, p), [event, payload]);
   }
 
-  /** Waits for the map to paint at least twice more, so state changes have reached it. */
+  /** Lets pending state changes reach the map: two animation frames. */
   async settle() {
-    const start = await this.page.evaluate(() => window.__gitmapCanvas?.frames ?? 0);
-    await this.page
-      .waitForFunction((n) => (window.__gitmapCanvas?.frames ?? 0) >= n + 1, start, { timeout: 2_000 })
-      .catch(() => {
-        // Nothing changed, so nothing repainted: the map is already settled.
-      });
     await this.page.evaluate(
       () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
     );
@@ -56,8 +73,40 @@ export class GitMapApp {
     });
   }
 
+  /** The map's width once panels have finished sliding. */
+  async stableMapWidth(): Promise<number> {
+    let last = -1;
+    for (let i = 0; i < 40; i++) {
+      const w = (await this.probe()).size.width;
+      if (w === last) return w;
+      last = w;
+      await this.page.waitForTimeout(120);
+    }
+    return last;
+  }
+
   async commitShas(): Promise<string[]> {
     return this.page.evaluate(() => window.__gitmapCanvas!.commitShas());
+  }
+
+  /** The SHA of the drawn commit whose summary is exactly `summary`. */
+  async sha(summary: string): Promise<string> {
+    const all = await this.page.evaluate(() => window.__gitmapCanvas!.commits());
+    const hit = all.find((c) => c.summary === summary);
+    if (!hit) throw new Error(`no commit "${summary}" on the map`);
+    return hit.sha;
+  }
+
+  /** A value from the app's state store, e.g. `state((s) => s.selectedCommitSha)`. */
+  async state<T>(pick: (s: StoreState) => T): Promise<T> {
+    return this.page.evaluate(
+      (fn) => new Function("s", `return (${fn})(s)`)(window.__gitmapStore.getState()) as T,
+      pick.toString(),
+    );
+  }
+
+  async selectedSha(): Promise<string | null> {
+    return this.state((s) => s.selectedCommitSha);
   }
 
   async laneIds(): Promise<string[]> {
@@ -76,16 +125,49 @@ export class GitMapApp {
     return p;
   }
 
+  async emptyPoint() {
+    const p = await this.page.evaluate(() => window.__gitmapCanvas!.emptyPoint());
+    if (!p) throw new Error("no empty spot on the map");
+    return p;
+  }
+
+  async pillPoint(id: string) {
+    const p = await this.page.evaluate((s) => window.__gitmapCanvas!.pillPoint(s), id);
+    if (!p) throw new Error(`lane ${id} has no folded run`);
+    return p;
+  }
+
+  /** Whether a page point lies on the visible part of the map canvas. */
+  async onMap(p: { x: number; y: number }): Promise<boolean> {
+    return this.page.evaluate(
+      ({ x, y }) => document.elementFromPoint(x, y) === document.querySelector("main canvas"),
+      p,
+    );
+  }
+
+  /** Makes sure a commit is on screen, fitting the map if it is not. */
+  async reveal(sha: string) {
+    await this.still();
+    if (await this.onMap(await this.commitPoint(sha))) return;
+    await this.page.getByRole("button", { name: /^Fit/ }).click();
+    await this.still();
+    if (!(await this.onMap(await this.commitPoint(sha)))) {
+      throw new Error(`commit ${sha} is not visible even after fitting the map`);
+    }
+  }
+
   /** Clicks a commit on the map. */
   async clickCommit(sha: string) {
+    await this.reveal(sha);
     const { x, y } = await this.commitPoint(sha);
     await this.page.mouse.click(x, y);
-    await this.settle();
+    await this.still();
   }
 
   /** The lineage spotlight sheet. */
   get spotlight() {
-    return this.page.getByRole("complementary", { name: "Lineage spotlight" });
+    // A CSS locator: the sheet stays in the DOM (aria-hidden) while closed.
+    return this.page.locator('aside[aria-label="Lineage spotlight"]');
   }
 
   get canvas() {

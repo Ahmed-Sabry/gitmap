@@ -68,6 +68,8 @@ export function DateRangePicker() {
     >
       {(close) => (
         <form
+          // min/max only guide the date pickers; a range past the repository's ends is valid.
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
             apply();

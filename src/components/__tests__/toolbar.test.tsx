@@ -17,7 +17,13 @@ const DAY = 86_400;
 const graph = { min_ts: 1_700_000_000, max_ts: 1_700_000_000 + 400 * DAY } as GraphPayload;
 
 describe("FiltersPopover", () => {
+  it("is unavailable until a repository is open", () => {
+    render(<FiltersPopover />);
+    expect(screen.getByRole("button", { name: "Filters" })).toBeDisabled();
+  });
+
   it("toggles filters and shows how many are active", () => {
+    useGitMapStore.setState({ summary: { repo_id: "r" } as RepoSummary });
     render(<FiltersPopover />);
     fireEvent.click(screen.getByRole("button", { name: "Filters" }));
     const panel = screen.getByRole("dialog", { name: "Declutter filters" });

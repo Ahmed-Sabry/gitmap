@@ -88,7 +88,10 @@ export function LineageSpotlight() {
             <div className="flex items-center gap-2">
               <span className={SECTION_LABEL}>Lineage</span>
               {selectedCommitSha && (
-                <span className="rounded-[4px] border border-accent/30 bg-accent/10 px-1.5 font-mono text-[10.5px] leading-4 text-accent">
+                <span
+                  data-testid="spotlight-sha"
+                  className="rounded-[4px] border border-accent/30 bg-accent/10 px-1.5 font-mono text-[10.5px] leading-4 text-accent"
+                >
                   {shown && !loading && shown.details
                     ? shown.details.short_sha
                     : selectedCommitSha.slice(0, 7)}

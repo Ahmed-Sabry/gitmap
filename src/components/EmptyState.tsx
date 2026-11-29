@@ -1,5 +1,6 @@
-import { FolderOpen } from "lucide-react";
+import { FolderOpen, X } from "lucide-react";
 import type { RecentRepo } from "../types/gitmap";
+import { IconButton } from "./ui/IconButton";
 import { cx, FOCUS_RING } from "./ui/styles";
 
 export interface EmptyStateProps {
@@ -7,6 +8,7 @@ export interface EmptyStateProps {
   recentRepos: readonly RecentRepo[];
   onOpenRepo: () => void;
   onOpenRecent: (path: string) => void;
+  onRemoveRecent?: (path: string) => void;
   /** For tests; defaults to the current time. */
   now?: number;
 }
@@ -28,7 +30,14 @@ export function formatOpened(ms: number, now: number): string {
 }
 
 /** The welcome sheet: drafting-grid backdrop, schematic map, drop target and recent ledger. */
-export function EmptyState({ loading, recentRepos, onOpenRepo, onOpenRecent, now }: EmptyStateProps) {
+export function EmptyState({
+  loading,
+  recentRepos,
+  onOpenRepo,
+  onOpenRecent,
+  onRemoveRecent,
+  now,
+}: EmptyStateProps) {
   const at = now ?? Date.now();
   return (
     <main className="relative flex flex-1 flex-col items-center justify-center overflow-hidden bg-canvas px-8 py-12">
@@ -90,13 +99,13 @@ export function EmptyState({ loading, recentRepos, onOpenRepo, onOpenRecent, now
             </h2>
             <ul className="border-t border-hairline">
               {recentRepos.map((r) => (
-                <li key={r.path} className="border-b border-hairline">
+                <li key={r.path} className="group/recent flex items-center border-b border-hairline">
                   <button
                     type="button"
                     onClick={() => onOpenRecent(r.path)}
                     disabled={loading}
                     className={cx(
-                      "grid w-full grid-cols-[minmax(0,10rem)_minmax(0,1fr)_auto] items-baseline gap-4 px-1 py-2 text-left transition-colors hover:bg-hover/60 disabled:opacity-60",
+                      "grid min-w-0 flex-1 grid-cols-[minmax(0,10rem)_minmax(0,1fr)_auto] items-baseline gap-4 px-1 py-2 text-left transition-colors hover:bg-hover/60 disabled:opacity-60",
                       FOCUS_RING,
                     )}
                   >
@@ -108,6 +117,16 @@ export function EmptyState({ loading, recentRepos, onOpenRepo, onOpenRecent, now
                       {formatOpened(r.lastOpened, at)}
                     </span>
                   </button>
+                  {onRemoveRecent && (
+                    <IconButton
+                      label={`Remove ${r.name} from recent`}
+                      size="sm"
+                      onClick={() => onRemoveRecent(r.path)}
+                      className="ml-1 opacity-0 group-hover/recent:opacity-100 focus-visible:opacity-100"
+                    >
+                      <X />
+                    </IconButton>
+                  )}
                 </li>
               ))}
             </ul>

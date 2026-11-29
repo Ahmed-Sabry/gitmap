@@ -14,10 +14,16 @@ export interface CanvasProbe {
   commitPoint: (sha: string) => { x: number; y: number } | null;
   /** SHAs of the drawn commits, in scene order. */
   commitShas: () => string[];
+  /** The drawn commits with their summary and lane. */
+  commits: () => { sha: string; summary: string; branchId: string }[];
   /** Ids of the drawn lanes. */
   laneIds: () => string[];
   /** A point inside a lane's band, in page coordinates, away from its commits. */
   lanePoint: (branchId: string) => { x: number; y: number } | null;
+  /** A point on the map, in page coordinates, with no commit, lane or overlay under it. */
+  emptyPoint: () => { x: number; y: number } | null;
+  /** Where a folded lane's "+N" pill is drawn, in page coordinates. */
+  pillPoint: (branchId: string) => { x: number; y: number } | null;
   /** Ids of the lanes the hover highlight is on, and the hovered commit. */
   hovered: { commitSha: string | null; branchId: string | null };
   /** Incremented every time the map is painted. */
