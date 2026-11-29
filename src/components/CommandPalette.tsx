@@ -1,7 +1,7 @@
 import { GitBranch, GitCommitHorizontal, Search, Tag, User } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useGitMapStore } from "../store/useGitMapStore";
-import type { SearchHitKind } from "../types/gitmap";
+import type { SearchHit, SearchHitKind } from "../types/gitmap";
 
 function hitIcon(kind: SearchHitKind) {
   switch (kind) {
@@ -26,6 +26,43 @@ export function CommandPalette() {
   const selectBranch = useGitMapStore((s) => s.selectBranch);
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  // New results: highlight the best match again.
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [hits]);
+
+  useEffect(() => {
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-hit-index="${activeIndex}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
+
+  const chooseHit = (hit: SearchHit) => {
+    setOpen(false);
+    if (hit.kind === "Branch" && hit.branch_id) {
+      void selectBranch(hit.branch_id);
+    } else if (hit.sha) {
+      void focusOnCommit(hit.sha);
+    }
+  };
+
+  const onInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const visibleHits = query.trim() ? hits : [];
+    if (visibleHits.length === 0) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveIndex((i) => (i + 1) % visibleHits.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIndex((i) => (i - 1 + visibleHits.length) % visibleHits.length);
+    } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      chooseHit(visibleHits[Math.min(activeIndex, visibleHits.length - 1)]);
+    }
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -64,6 +101,7 @@ export function CommandPalette() {
             type="text"
             value={query}
             onChange={(e) => void setSearchQuery(e.target.value)}
+            onKeyDown={onInputKeyDown}
             placeholder="Search commit SHA, message, branch, tag, or author..."
             className="flex-1 bg-transparent text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
           />
@@ -72,7 +110,7 @@ export function CommandPalette() {
           </kbd>
         </div>
 
-        <div className="max-h-80 overflow-y-auto p-1.5">
+        <div ref={listRef} className="max-h-80 overflow-y-auto p-1.5">
           {!query.trim() ? (
             <div className="p-4 text-center text-xs text-slate-500">
               Type to fuzzy-search commits, reconstructed branches, tags, and authors.
@@ -82,19 +120,16 @@ export function CommandPalette() {
               No matching commits or branches found.
             </div>
           ) : (
-            hits.map((hit) => (
+            hits.map((hit, index) => (
               <button
                 key={hit.id}
                 type="button"
-                onClick={() => {
-                  setOpen(false);
-                  if (hit.kind === "Branch" && hit.branch_id) {
-                    void selectBranch(hit.branch_id);
-                  } else if (hit.sha) {
-                    void focusOnCommit(hit.sha);
-                  }
-                }}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition hover:bg-slate-800"
+                data-hit-index={index}
+                onClick={() => chooseHit(hit)}
+                onMouseMove={() => setActiveIndex(index)}
+                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition ${
+                  index === activeIndex ? "bg-slate-800" : "hover:bg-slate-800"
+                }`}
               >
                 {hitIcon(hit.kind)}
                 <div className="min-w-0 flex-1">
