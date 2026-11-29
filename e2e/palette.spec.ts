@@ -39,6 +39,8 @@ test("arrow keys move through results and Enter opens one", covers("palette.keyb
   await page.keyboard.type("search");
   const combobox = palette(page).getByRole("combobox");
   const options = palette(page).getByRole("option");
+  // Wait for the final query's results before navigating them.
+  await expect(options).toHaveCount(5);
   await expect(options.first()).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("ArrowDown");
   await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");

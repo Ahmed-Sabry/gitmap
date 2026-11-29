@@ -22,6 +22,8 @@ export interface CanvasProbe {
   lanePoint: (branchId: string) => { x: number; y: number } | null;
   /** A point on the map, in page coordinates, with no commit, lane or overlay under it. */
   emptyPoint: () => { x: number; y: number } | null;
+  /** Lane names drawn in the last frame, with their text as shown and page-coordinate boxes. */
+  laneLabels: () => { branchId: string; text: string; x: number; y: number; width: number; height: number }[];
   /** Where a folded lane's "+N" pill is drawn, in page coordinates. */
   pillPoint: (branchId: string) => { x: number; y: number } | null;
   /** Ids of the lanes the hover highlight is on, and the hovered commit. */

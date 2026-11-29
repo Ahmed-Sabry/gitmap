@@ -212,13 +212,14 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
         lastOpened: Date.now(),
       });
 
-      const firstCommit = graph.commits[0] ?? null;
+      // Open on the whole map: nothing selected, so the spotlight stays closed and the first
+      // view can use the full width.
       set({
         summary,
         graph,
         recentRepos: recents,
-        selectedCommitSha: firstCommit?.sha ?? null,
-        selectedBranchId: firstCommit?.owning_branch_id ?? graph.branches[0]?.id ?? null,
+        selectedCommitSha: null,
+        selectedBranchId: null,
         lineage: null,
         commitDetails: null,
         changedFiles: [],
@@ -232,9 +233,6 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
           : null,
       });
 
-      if (firstCommit) {
-        await get().selectCommit(firstCommit.sha);
-      }
     } catch (err) {
       set({
         loading: false,

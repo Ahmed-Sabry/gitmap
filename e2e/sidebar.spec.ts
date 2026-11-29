@@ -32,7 +32,7 @@ test("selecting a branch selects its tip and flies to it", covers("sidebar.selec
   const tip = await app.sha("Style the widgets");
   await expect.poll(() => app.selectedSha()).toBe(tip);
   await expect(app.spotlight.getByRole("heading", { name: "Style the widgets" })).toBeVisible();
-  await app.settle();
+  await app.still();
   const p = await app.commitPoint(tip);
   const box = (await app.canvas.boundingBox())!;
   expect(p.x).toBeGreaterThan(box.x);

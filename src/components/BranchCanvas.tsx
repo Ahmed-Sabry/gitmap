@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { buildSceneGeometry } from "../canvas/layoutGeometry";
 import { getMinimapTransform, minimapToWorld } from "../canvas/layers/minimap";
 import { RULER_HEIGHT } from "../canvas/layers/timeRuler";
@@ -14,6 +14,8 @@ import {
   fitRectInViewport,
   getVisibleWorldRect,
   keepPointInView,
+  openingView,
+  rectInView,
   screenToWorld,
   type ViewportState,
   worldToScreen,
@@ -22,8 +24,12 @@ import {
 import { useGitMapStore } from "../store/useGitMapStore";
 import { CanvasHud } from "./CanvasHud";
 import { EmptyState } from "./EmptyState";
+import { formatDate } from "./LineageRail";
+import { MapHoverCard, type HoverTarget } from "./MapHoverCard";
+import { branchStatusLabel } from "./ui/StatusBadge";
 import { FONT_MONO, FONT_SANS } from "../theme/canvasTheme";
 import { publishCanvasProbe } from "../e2e/canvasProbe";
+import type { LaneLabel } from "../canvas/layers/shared";
 
 interface BranchCanvasProps {
   onOpenRepo: () => void;
@@ -81,6 +87,8 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   const [vp, setVp] = useState<ViewportState>({ panX: 60, panY: 60, zoom: 1 });
   const [hoveredCommitSha, setHoveredCommitSha] = useState<string | null>(null);
   const [hoveredBranchId, setHoveredBranchId] = useState<string | null>(null);
+  // Where the mouse rests on the map (canvas coordinates), for the hover card.
+  const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [minimapDrag, setMinimapDrag] = useState(false);
   const spotlight = useSpotlightTransition(lineage);
@@ -132,6 +140,11 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   // The branch index and the lineage spotlight slide in from either side and narrow the map.
   // Keep the selected commit on screen while they do, provided it was on screen before.
   const selectedPointRef = useRef<{ x: number; y: number } | null>(null);
+  const worldBoundsRef = useRef<typeof scene.worldBounds | null>(null);
+  // True from a repository opening until the user moves the map: panels that slide in or out
+  // meanwhile (the branch index appears with the first repository) re-run the opening view.
+  const autoViewRef = useRef(false);
+  worldBoundsRef.current = scene.branches.length > 0 ? scene.worldBounds : null;
   selectedPointRef.current = selectedCommitSha
     ? (scene.commitBySha.get(selectedCommitSha) ?? null)
     : null;
@@ -139,8 +152,35 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   useEffect(() => {
     const prev = prevSizeRef.current;
     prevSizeRef.current = size;
+    if (prev.width === size.width && prev.height === size.height) return;
     const p = selectedPointRef.current;
-    if (!p || (prev.width === size.width && prev.height === size.height)) return;
+    const world = worldBoundsRef.current;
+    if (p) autoViewRef.current = false;
+    if (autoViewRef.current && world) {
+      const next = openingView(world, size.width, size.height, 48);
+      setVp(next);
+      setZoomPercent(next.zoom * 100);
+      return;
+    }
+    if (!p) {
+      // Nothing selected: if the whole map was on screen (e.g. a panel slides in or out), keep
+      // it all on screen and centred, zooming out only as far as the new size needs.
+      setVp((cur) => {
+        if (!world || !rectInView(cur, world, prev.width, prev.height)) return cur;
+        const fit = fitRectInViewport(world, size.width, size.height, 48).zoom;
+        const zoom = Math.min(cur.zoom, fit);
+        const next = centerOnWorldPoint(
+          { ...cur, zoom },
+          world.x + world.width / 2,
+          world.y + world.height / 2,
+          size.width,
+          size.height,
+        );
+        if (zoom !== cur.zoom) setZoomPercent(zoom * 100);
+        return next;
+      });
+      return;
+    }
     setVp((cur) => {
       const s = worldToScreen(cur, p.x, p.y);
       const wasVisible = s.x >= 0 && s.x <= prev.width && s.y >= 0 && s.y <= prev.height;
@@ -153,6 +193,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     const targetZoom = zoomPercent / 100;
     setVp((prev) => {
       if (Math.abs(prev.zoom - targetZoom) < 0.005) return prev;
+      autoViewRef.current = false;
       return zoomAtPoint(prev, size.width / 2, size.height / 2, targetZoom);
     });
   }, [zoomPercent, size.width, size.height]);
@@ -166,13 +207,14 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
       : size;
   };
 
-  // Fit graph when requested
+  // A repository opened, or the window or trunk changed: start from a readable overview.
   useEffect(() => {
     if (!graph || scene.branches.length === 0) return;
     const view = measureView();
-    const fitted = fitRectInViewport(scene.worldBounds, view.width, view.height, 48);
-    setVp(fitted);
-    setZoomPercent(fitted.zoom * 100);
+    const next = openingView(scene.worldBounds, view.width, view.height, 48);
+    setVp(next);
+    setZoomPercent(next.zoom * 100);
+    autoViewRef.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitRequestNonce]);
 
@@ -181,6 +223,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     if (!focusCommitSha) return;
     const pc = scene.commitBySha.get(focusCommitSha);
     if (!pc) return;
+    autoViewRef.current = false;
     setVp((prev) => centerOnWorldPoint(prev, pc.x, pc.y, size.width, size.height));
   }, [focusCommitSha, scene.commitBySha, size.width, size.height]);
 
@@ -189,6 +232,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     if (!focusBranchId) return;
     const pb = scene.branchById.get(focusBranchId);
     if (!pb) return;
+    autoViewRef.current = false;
     const view = measureView();
     const fitted = fitRectInViewport(pb.rect, view.width, view.height, 96);
     setVp(fitted);
@@ -207,7 +251,9 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     if (!ctx) return;
 
     const raf = requestAnimationFrame(() => {
+      const labelSink: LaneLabel[] | undefined = import.meta.env.MODE === "e2e" ? [] : undefined;
       renderScene(ctx, size.width, size.height, dpr, vp, scene, {
+        labelSink,
         theme,
         selectedCommitSha,
         hoveredCommitSha,
@@ -239,10 +285,10 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
           lanePoint: (id) => {
             const pb = scene.branchById.get(id);
             if (!pb) return null;
-            const first = scene.commits.find((c) => c.commit.owning_branch_id === id);
-            // Midway between the lane's start and its first commit, or its band's centre.
+            const own = scene.commits.filter((c) => c.commit.owning_branch_id === id);
+            // Midway between the lane's first two commits, clear of both; else its start.
             const y = pb.rect.y + pb.rect.height / 2;
-            const x = first ? Math.max(pb.rect.x + 4, first.x - 24) : pb.rect.x + pb.rect.width / 2;
+            const x = own.length >= 2 ? (own[0].x + own[1].x) / 2 : pb.rect.x + 4;
             return toPage(x, y);
           },
           emptyPoint: () => {
@@ -262,6 +308,11 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
             const pos = scene.branchById.get(id)?.collapsedPillPos;
             return pos ? toPage(pos.x, pos.y) : null;
           },
+          laneLabels: () =>
+            (labelSink ?? []).map((l) => {
+              const a = toPage(l.x, l.y);
+              return { branchId: l.branchId, text: l.text, x: a.x, y: a.y, width: l.width * vp.zoom, height: l.height * vp.zoom };
+            }),
           hovered: { commitSha: hoveredCommitSha, branchId: hoveredBranchId },
           frames: (window.__gitmapCanvas?.frames ?? 0) + 1,
         });
@@ -305,6 +356,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   const handleWheel = useCallback(
     (e: React.WheelEvent<HTMLCanvasElement>) => {
       e.preventDefault();
+      autoViewRef.current = false;
       const rect = e.currentTarget.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
@@ -327,37 +379,25 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     [setZoomPercent],
   );
 
-  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    dragRef.current = {
-      active: true,
-      moved: false,
-      startX: e.clientX,
-      startY: e.clientY,
-      startPanX: vp.panX,
-      startPanY: vp.panY,
-    };
-    setIsDragging(true);
+  // Pointers currently down on the map (mouse, pen or fingers), for drag-to-pan and pinch.
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+  const pinchRef = useRef<{ dist: number; zoom: number; midX: number; midY: number } | null>(null);
+
+  const localPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   };
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
+  const pinchState = () => {
+    const [a, b] = [...pointersRef.current.values()];
+    return {
+      dist: Math.hypot(a.x - b.x, a.y - b.y),
+      midX: (a.x + b.x) / 2,
+      midY: (a.y + b.y) / 2,
+    };
+  };
 
-    if (dragRef.current.active) {
-      const dx = e.clientX - dragRef.current.startX;
-      const dy = e.clientY - dragRef.current.startY;
-      if (Math.hypot(dx, dy) > 3) {
-        dragRef.current.moved = true;
-      }
-      setVp((prev) => ({
-        ...prev,
-        panX: dragRef.current.startPanX + dx,
-        panY: dragRef.current.startPanY + dy,
-      }));
-      return;
-    }
-
+  const updateHover = (sx: number, sy: number) => {
     if (sy < RULER_HEIGHT) {
       // The pinned time ruler covers whatever is beneath it.
       setHoveredCommitSha(null);
@@ -373,19 +413,101 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     } else {
       setHoveredBranchId(hitC.commit.owning_branch_id);
     }
+    setHoverPoint({ x: sx, y: sy });
   };
 
-  const handleMouseUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    // Keep receiving moves past the map's edge until the pointer is released.
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Not an active pointer (e.g. a synthetic event); panning still works inside the map.
+    }
+    const p = localPoint(e);
+    pointersRef.current.set(e.pointerId, p);
+    if (pointersRef.current.size === 2) {
+      // Second finger: pinch-zoom (and pan with the midpoint) instead of dragging.
+      const s = pinchState();
+      pinchRef.current = { dist: s.dist, zoom: vp.zoom, midX: s.midX, midY: s.midY };
+      dragRef.current.active = false;
+      dragRef.current.moved = true;
+      autoViewRef.current = false;
+      return;
+    }
+    dragRef.current = {
+      active: true,
+      moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      startPanX: vp.panX,
+      startPanY: vp.panY,
+    };
+    setIsDragging(true);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const p = localPoint(e);
+    if (pointersRef.current.has(e.pointerId)) pointersRef.current.set(e.pointerId, p);
+
+    const pinch = pinchRef.current;
+    if (pinch && pointersRef.current.size >= 2) {
+      const s = pinchState();
+      setVp((prev) => {
+        const zoomed = zoomAtPoint(prev, pinch.midX, pinch.midY, (pinch.zoom * s.dist) / Math.max(1, pinch.dist));
+        const next = { ...zoomed, panX: zoomed.panX + s.midX - pinch.midX, panY: zoomed.panY + s.midY - pinch.midY };
+        setZoomPercent(next.zoom * 100);
+        return next;
+      });
+      pinchRef.current = { ...pinch, midX: s.midX, midY: s.midY, zoom: pinch.zoom, dist: pinch.dist };
+      return;
+    }
+
+    if (dragRef.current.active) {
+      const dx = e.clientX - dragRef.current.startX;
+      const dy = e.clientY - dragRef.current.startY;
+      if (Math.hypot(dx, dy) > 3) {
+        dragRef.current.moved = true;
+        autoViewRef.current = false;
+        setHoverPoint(null);
+      }
+      setVp((prev) => ({
+        ...prev,
+        panX: dragRef.current.startPanX + dx,
+        panY: dragRef.current.startPanY + dy,
+      }));
+      return;
+    }
+
+    if (e.pointerType === "mouse") updateHover(p.x, p.y);
+  };
+
+  const endPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    pointersRef.current.delete(e.pointerId);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (pointersRef.current.size < 2) pinchRef.current = null;
+    if (pointersRef.current.size === 0) {
+      dragRef.current.active = false;
+      setIsDragging(false);
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const wasPinching = pinchRef.current !== null || pointersRef.current.size > 1;
     const wasMoved = dragRef.current.moved;
-    dragRef.current.active = false;
-    setIsDragging(false);
-    if (wasMoved) return;
+    const tracked = pointersRef.current.has(e.pointerId);
+    endPointer(e);
+    if (!tracked || wasMoved || wasPinching) return;
 
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (e.clientY - rect.top < RULER_HEIGHT) return;
-    const world = screenToWorld(vp, e.clientX - rect.left, e.clientY - rect.top);
+    const { x: sx, y: sy } = localPoint(e);
+    if (sy < RULER_HEIGHT) return;
+    const world = screenToWorld(vp, sx, sy);
 
-    const hitC = hitTestCommit(scene, world.x, world.y, 16 / vp.zoom);
+    // Fingers are less precise than a mouse: a larger target for touch.
+    const radius = (e.pointerType === "touch" ? 24 : 16) / vp.zoom;
+    const hitC = hitTestCommit(scene, world.x, world.y, radius);
     if (hitC) {
       void selectCommit(hitC.commit.sha);
       return;
@@ -412,6 +534,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     const world = screenToWorld(vp, e.clientX - rect.left, e.clientY - rect.top);
     const hitB = hitTestBranch(scene, world.x, world.y);
     if (hitB) {
+      autoViewRef.current = false;
       const fitted = fitRectInViewport(hitB.rect, size.width, size.height, 84);
       setVp(fitted);
       setZoomPercent(fitted.zoom * 100);
@@ -434,6 +557,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
 
   const handleMinimapPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
+    autoViewRef.current = false;
     e.currentTarget.setPointerCapture(e.pointerId);
     const w = minimapWorldPoint(e);
     const vis = getVisibleWorldRect(vp, size.width, size.height);
@@ -464,6 +588,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
 
   const fitAll = useCallback(() => {
     if (scene.branches.length === 0) return;
+    autoViewRef.current = false;
     const fitted = fitRectInViewport(scene.worldBounds, size.width, size.height, 48);
     setVp(fitted);
     setZoomPercent(fitted.zoom * 100);
@@ -481,31 +606,49 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
         fitAll();
         return;
       }
-      if (!selectedCommitSha || !graph) return;
+      if (!graph) return;
+      const NAV = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "Enter"];
+      if (!NAV.includes(e.key) || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      // Pans just enough to keep a keyboard-selected commit on screen.
+      const go = (sha: string) => {
+        e.preventDefault();
+        autoViewRef.current = false;
+        void selectCommit(sha);
+        const pc = scene.commitBySha.get(sha);
+        if (pc) setVp((prev) => keepPointInView(prev, pc.x, pc.y, size.width, size.height, 72));
+      };
+
+      if (!selectedCommitSha) {
+        // Nothing selected yet: start from the commit nearest the middle of the view.
+        if (e.key === "Enter" || e.key.startsWith("Arrow")) {
+          const mid = screenToWorld(vp, size.width / 2, size.height / 2);
+          let best: (typeof scene.commits)[number] | null = null;
+          let bestD = Infinity;
+          for (const pc of scene.commits) {
+            const d = (pc.x - mid.x) ** 2 + (pc.y - mid.y) ** 2;
+            if (d < bestD) {
+              bestD = d;
+              best = pc;
+            }
+          }
+          if (best) go(best.commit.sha);
+        }
+        return;
+      }
       const current = graph.commits.find((c) => c.sha === selectedCommitSha);
       if (!current) return;
       const branch = graph.branches.find((b) => b.id === current.owning_branch_id);
       if (!branch) return;
+      const shas = branch.commit_shas;
+      const idx = shas.indexOf(selectedCommitSha);
 
-      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-        e.preventDefault();
-        const idx = branch.commit_shas.indexOf(selectedCommitSha);
-        const nextIdx = e.key === "ArrowLeft" ? idx - 1 : idx + 1;
-        if (nextIdx >= 0 && nextIdx < branch.commit_shas.length) {
-          const targetSha = branch.commit_shas[nextIdx];
-          void selectCommit(targetSha);
-          const pc = scene.commitBySha.get(targetSha);
-          if (pc) {
-            setVp((prev) => centerOnWorldPoint(prev, pc.x, pc.y, size.width, size.height));
-          }
-        }
-      } else if (e.key === "ArrowUp" && branch.fork_commit_sha) {
-        e.preventDefault();
-        void selectCommit(branch.fork_commit_sha);
-      } else if (e.key === "ArrowDown" && branch.direct_merge_commit_sha) {
-        e.preventDefault();
-        void selectCommit(branch.direct_merge_commit_sha);
-      }
+      if (e.key === "ArrowLeft" && idx > 0) go(shas[idx - 1]);
+      else if (e.key === "ArrowRight" && idx >= 0 && idx < shas.length - 1) go(shas[idx + 1]);
+      else if (e.key === "Home" && shas.length > 0) go(shas[0]);
+      else if (e.key === "End" && shas.length > 0) go(shas[shas.length - 1]);
+      else if (e.key === "ArrowUp" && branch.fork_commit_sha) go(branch.fork_commit_sha);
+      else if (e.key === "ArrowDown" && branch.direct_merge_commit_sha) go(branch.direct_merge_commit_sha);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -513,11 +656,61 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     selectedCommitSha,
     graph,
     scene,
+    vp,
     size.width,
     size.height,
     selectCommit,
     fitAll,
   ]);
+
+  const hintId = useId();
+  // Read out the selection for screen readers: the map itself is pixels.
+  const announcement = useMemo(() => {
+    if (!selectedCommitSha || !graph) return "";
+    const c = graph.commits.find((x) => x.sha === selectedCommitSha);
+    if (!c) return "";
+    const b = graph.branches.find((x) => x.id === c.owning_branch_id);
+    const pos = b ? `, commit ${b.commit_shas.indexOf(c.sha) + 1} of ${b.commit_shas.length}` : "";
+    const lane = b ? ` On ${b.display_name} (${branchStatusLabel(b.status)})${pos}.` : "";
+    return `Selected ${c.summary}, ${c.short_sha} by ${c.author}, ${formatDate(c.timestamp)}.${lane}`;
+  }, [selectedCommitSha, graph]);
+
+  // The hover card shows at once for a commit; for a lane body only after the pointer rests,
+  // so sweeping across the map doesn't flash cards.
+  const hoverKey = hoveredCommitSha ?? (hoveredBranchId ? `lane:${hoveredBranchId}` : null);
+  const [shownHoverKey, setShownHoverKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (!hoverKey) {
+      setShownHoverKey(null);
+      return;
+    }
+    const t = setTimeout(() => setShownHoverKey(hoverKey), hoveredCommitSha ? 80 : 450);
+    return () => clearTimeout(t);
+  }, [hoverKey, hoveredCommitSha]);
+
+  const hoverTarget: HoverTarget | null = useMemo(() => {
+    if (!hoverKey || shownHoverKey !== hoverKey || isDragging || !hoverPoint) return null;
+    if (hoveredCommitSha) {
+      const pc = scene.commitBySha.get(hoveredCommitSha);
+      if (!pc) return null;
+      return {
+        kind: "commit",
+        commit: pc.commit,
+        branch: scene.branchById.get(pc.commit.owning_branch_id)?.branch,
+      };
+    }
+    const pb = hoveredBranchId ? scene.branchById.get(hoveredBranchId) : undefined;
+    return pb ? { kind: "lane", branch: pb.branch } : null;
+  }, [hoverKey, shownHoverKey, isDragging, hoverPoint, hoveredCommitSha, hoveredBranchId, scene]);
+
+  // A commit's card hangs off the commit itself; a lane's follows the pointer.
+  const hoverAnchor =
+    hoverTarget?.kind === "commit"
+      ? (() => {
+          const pc = scene.commitBySha.get(hoverTarget.commit.sha)!;
+          return worldToScreen(vp, pc.x, pc.y);
+        })()
+      : hoverPoint;
 
   if (!graph) {
     return (
@@ -539,15 +732,23 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
       <canvas
         ref={canvasRef}
         onWheel={handleWheel}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={() => {
-          dragRef.current.active = false;
-          setIsDragging(false);
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={endPointer}
+        onPointerLeave={(e) => {
+          if (e.pointerType !== "mouse" || dragRef.current.active) return;
+          setHoveredCommitSha(null);
+          setHoveredBranchId(null);
+          setHoverPoint(null);
         }}
         onDoubleClick={handleDoubleClick}
-        className={`h-full w-full ${
+        tabIndex={0}
+        role="application"
+        aria-roledescription="branch map"
+        aria-label={`Branch map of ${graph.repo_name}`}
+        aria-describedby={hintId}
+        className={`h-full w-full touch-none outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${
           isDragging
             ? "cursor-grabbing"
             : hoveredCommitSha
@@ -556,8 +757,28 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
         }`}
       />
 
+      <p id={hintId} className="sr-only">
+        Arrow keys move between commits: left and right along a lane, up to where the lane was
+        forked, down to where it was merged. Home and End jump to the lane's first and last
+        commit. F fits the map, Escape clears the selection.
+      </p>
+      <div aria-live="polite" aria-atomic="true" className="sr-only" data-testid="map-announcer">
+        {announcement}
+      </div>
+
+      {hoverTarget && hoverAnchor && (
+        <MapHoverCard
+          target={hoverTarget}
+          x={hoverAnchor.x}
+          y={hoverAnchor.y}
+          boundsWidth={size.width}
+          boundsHeight={size.height}
+        />
+      )}
+
       {/* Minimap */}
-      {size.width >= MINIMAP_MIN_PANE_WIDTH && (
+      {size.width >= MINIMAP_MIN_PANE_WIDTH &&
+        !rectInView(vp, scene.worldBounds, size.width, size.height) && (
         <div className="pointer-events-auto absolute bottom-3 left-3 overflow-hidden rounded-[6px] border border-hairline-strong bg-surface shadow-[0_8px_24px_-12px_rgb(0_0_0/0.4)]">
           <canvas
             ref={minimapRef}

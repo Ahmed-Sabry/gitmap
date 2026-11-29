@@ -19,7 +19,7 @@ export const FIXTURES = {
   live: "/fixtures/live",
 } as const;
 
-type ProbeData = Omit<CanvasProbe, "commitPoint" | "commitShas" | "commits" | "laneIds" | "lanePoint" | "pillPoint" | "emptyPoint">;
+type ProbeData = Omit<CanvasProbe, "commitPoint" | "commitShas" | "commits" | "laneIds" | "lanePoint" | "pillPoint" | "emptyPoint" | "laneLabels">;
 
 /** Drives the GitMap window: opening repositories, the canvas, and the Tauri stand-in. */
 export class GitMapApp {
@@ -123,6 +123,10 @@ export class GitMapApp {
     const p = await this.page.evaluate((s) => window.__gitmapCanvas!.lanePoint(s), id);
     if (!p) throw new Error(`lane ${id} is not on the map`);
     return p;
+  }
+
+  async laneLabels() {
+    return this.page.evaluate(() => window.__gitmapCanvas!.laneLabels());
   }
 
   async emptyPoint() {

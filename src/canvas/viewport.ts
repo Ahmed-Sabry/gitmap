@@ -89,6 +89,48 @@ export function fitRectInViewport(
   return { zoom, panX, panY };
 }
 
+/** Below this zoom the map is lines and dots: lane names and commit glyphs stop reading. */
+export const READABLE_ZOOM = 0.3;
+/** Zoom for the first view of a history too long to fit readably: commit messages show. */
+const OPENING_DETAIL_ZOOM = 0.6;
+
+/**
+ * The first view of a repository (or of a new time window): the whole map when it fits at a
+ * readable zoom, otherwise the newest history at a readable zoom, anchored to the right edge
+ * and the trunk at the top. Fitting a long history would leave an unreadable sliver.
+ */
+export function openingView(
+  rect: WorldRect,
+  viewWidth: number,
+  viewHeight: number,
+  padding = 48,
+): ViewportState {
+  const fitted = fitRectInViewport(rect, viewWidth, viewHeight, padding);
+  if (fitted.zoom >= READABLE_ZOOM) return fitted;
+  const zoom = OPENING_DETAIL_ZOOM;
+  const availH = viewHeight - padding * 2;
+  return {
+    zoom,
+    panX: viewWidth - padding - (rect.x + rect.width) * zoom,
+    panY:
+      rect.height * zoom > availH
+        ? padding - rect.y * zoom
+        : viewHeight / 2 - (rect.y + rect.height / 2) * zoom,
+  };
+}
+
+/** Whether the whole rect is on screen. */
+export function rectInView(
+  vp: ViewportState,
+  rect: WorldRect,
+  viewWidth: number,
+  viewHeight: number,
+): boolean {
+  const a = worldToScreen(vp, rect.x, rect.y);
+  const b = worldToScreen(vp, rect.x + rect.width, rect.y + rect.height);
+  return a.x >= -1 && a.y >= -1 && b.x <= viewWidth + 1 && b.y <= viewHeight + 1;
+}
+
 export function centerOnWorldPoint(
   vp: ViewportState,
   wx: number,
