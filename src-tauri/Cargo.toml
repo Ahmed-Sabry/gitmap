@@ -1,6 +1,6 @@
 [package]
 name = "gitmap"
-version = "0.4.0"
+version = "0.5.0"
 description = "GitMap — Git Branch & Lineage Explorer"
 authors = ["GitMap Contributors"]
 edition = "2024"
