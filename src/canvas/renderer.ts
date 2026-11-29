@@ -5,6 +5,7 @@ import { drawGrid } from "./layers/grid";
 import { drawMinimap } from "./layers/minimap";
 import { buildSpotlight, resolveTheme, type LayerContext } from "./layers/shared";
 import { drawLaneHeaders, drawSwimlanes } from "./layers/swimlanes";
+import { drawTimeGuides, drawTimeRuler, layoutRuler } from "./layers/timeRuler";
 import {
   getLodLevel,
   type PositionedBranch,
@@ -19,11 +20,17 @@ export interface RenderOptions {
   hoveredCommitSha: string | null;
   hoveredBranchId: string | null;
   lineage: LineageInfo | null;
+  /**
+   * How far the lineage spotlight has eased in, 0..1. Defaults to fully on whenever `lineage`
+   * is set; the canvas animates it (and keeps the outgoing lineage) for smooth transitions.
+   */
+  spotlightProgress?: number;
 }
 
 /**
  * Paints one frame of the transit-atlas map. Layers, bottom to top:
- * drafting grid → corridors → fork/merge turnouts → stations → lane header tabs.
+ * time guidelines → drafting grid → corridors → fork/merge turnouts → stations → lane header
+ * tabs → pinned time ruler.
  */
 export function renderScene(
   ctx: CanvasRenderingContext2D,
@@ -41,6 +48,10 @@ export function renderScene(
   ctx.fillStyle = theme.background;
   ctx.fillRect(0, 0, width, height);
 
+  const ruler = scene.branches.length > 0 ? layoutRuler(ctx, theme, vp, width, scene) : null;
+  if (ruler) drawTimeGuides(ctx, theme, ruler, height);
+
+  ctx.save();
   ctx.translate(vp.panX, vp.panY);
   ctx.scale(vp.zoom, vp.zoom);
 
@@ -53,7 +64,7 @@ export function renderScene(
     height,
     lod: getLodLevel(vp.zoom),
     scene,
-    spotlight: buildSpotlight(opts.lineage, opts.lineage ? 1 : 0),
+    spotlight: buildSpotlight(opts.lineage, opts.spotlightProgress ?? (opts.lineage ? 1 : 0)),
     px: 1 / vp.zoom,
   };
 
@@ -65,6 +76,9 @@ export function renderScene(
     hoveredCommitSha: opts.hoveredCommitSha,
   });
   drawLaneHeaders(lc);
+  ctx.restore();
+
+  if (ruler) drawTimeRuler(ctx, theme, ruler, width);
 
   ctx.restore();
 }
