@@ -86,7 +86,7 @@ function LaneCard({ target }: { target: Extract<HoverTarget, { kind: "lane" }> }
         {n} commit{n === 1 ? "" : "s"} · {formatDate(firstTs)}
         {lastTs !== firstTs && ` – ${formatDate(lastTs)}`}
       </div>
-      <div className="mt-1 text-[10.5px] text-ink-muted">Double-click to fit this lane</div>
+      <div className="mt-1 text-[10.5px] text-ink-muted">Click to select the branch · double-click to fit</div>
     </>
   );
 }

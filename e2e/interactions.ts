@@ -36,12 +36,13 @@ export const INTERACTIONS = {
 
   // Branch index
   "sidebar.filter": "Filter the branch index, clear it with Escape",
-  "sidebar.select-branch": "Select a branch to fly to it",
+  "sidebar.select-branch": "Select a branch to inspect it and fly to it",
   "sidebar.group": "Expand and collapse a group of related branches",
   "sidebar.show-more": "Page through a long branch list",
 
   // Map
   "map.click-commit": "Select a commit by clicking it",
+  "map.click-lane": "Select a branch by clicking its lane",
   "map.click-empty": "Clear the selection by clicking empty space",
   "map.pan": "Pan by dragging the map",
   "map.wheel": "Pan with the wheel or trackpad, zoom with Ctrl/⌘ + wheel or pinch",
@@ -73,6 +74,16 @@ export const INTERACTIONS = {
   "spotlight.locate": "Locate a lane or commit from the lineage rail",
   "spotlight.diff": "Expand and collapse a changed file's diff",
   "spotlight.copy": "Copy a commit's SHA, message or branch name",
+  "spotlight.select-branch": "Go from a selected commit up to its branch",
+
+  // Branch inspector and Branch Review
+  "branch.inspector": "See a selected branch's summary, lineage, relatives and latest commits",
+  "branch.inspector-navigate": "Select a related branch or a commit from the branch inspector",
+  "branch.review-open": "Open Branch Review from the inspector, the lane menu or R",
+  "branch.review-overview": "Read a branch's story, diagram and connections in Branch Review",
+  "branch.review-commits": "Filter a branch's commits and open one with its diffs in Branch Review",
+  "branch.review-changes": "See everything a branch changed against its merge base, with diffs",
+  "branch.review-close": "Leave Branch Review with Back to map, Show on map or Escape",
 
   // Layout
   "layout.narrow": "The map keeps a usable width in a small window",

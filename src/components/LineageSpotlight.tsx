@@ -1,13 +1,14 @@
-import { ChevronRight, Copy, X } from "lucide-react";
+import { Copy, GitBranch, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { useGitMapStore } from "../store/useGitMapStore";
-import type { ChangedFile, CommitDetails, FileDiff, LineageInfo } from "../types/gitmap";
+import type { ChangedFile, CommitDetails, LineageInfo } from "../types/gitmap";
+import { FileRow } from "./FileDiffs";
+import { BranchPanel } from "./BranchPanel";
 import { reflowMessage } from "./commitMessage";
 import { formatDate, LineageRail } from "./LineageRail";
 import { IconButton } from "./ui/IconButton";
 import { Kbd } from "./ui/Kbd";
 import { Popover } from "./ui/Popover";
-import { StatusBadge } from "./ui/StatusBadge";
 import { cx, FOCUS_RING } from "./ui/styles";
 
 const SECTION_LABEL =
@@ -36,6 +37,8 @@ export function LineageSpotlight() {
   const selectCommit = useGitMapStore((s) => s.selectCommit);
   const loadFileDiff = useGitMapStore((s) => s.loadFileDiff);
   const copy = useGitMapStore((s) => s.copy);
+  const selectedBranchId = useGitMapStore((s) => s.selectedBranchId);
+  const selectBranch = useGitMapStore((s) => s.selectBranch);
 
   // Keyed by `${sha}:${path}` so an expanded file never carries over to another commit.
   const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>({});
@@ -45,7 +48,16 @@ export function LineageSpotlight() {
     [graph],
   );
 
-  const open = selectedCommitSha !== null;
+  // A branch selected as a whole (no commit) shows the branch inspector in the same sheet.
+  const wholeBranch =
+    selectedCommitSha === null && selectedBranchId
+      ? (graph?.branches.find((b) => b.id === selectedBranchId) ?? null)
+      : null;
+  const shownBranchRef = useRef(wholeBranch);
+  if (wholeBranch) shownBranchRef.current = wholeBranch;
+  else if (selectedCommitSha) shownBranchRef.current = null;
+  const branchView = shownBranchRef.current;
+  const open = selectedCommitSha !== null || wholeBranch !== null;
 
   // The store clears the commit's data the moment the selection does; keep painting the last
   // loaded commit so the sheet slides shut with its content rather than as an empty frame.
@@ -74,16 +86,21 @@ export function LineageSpotlight() {
     { add: 0, del: 0 },
   );
 
+  const sheet = cx(
+    "shrink-0 overflow-hidden bg-surface transition-[width] duration-200 ease-out motion-reduce:transition-none",
+    open ? "w-88 border-l border-hairline" : "w-0",
+  );
+
+  if (branchView) {
+    return (
+      <aside aria-label="Branch inspector" aria-hidden={!open} inert={!open} className={sheet}>
+        <BranchPanel branch={branchView} />
+      </aside>
+    );
+  }
+
   return (
-    <aside
-      aria-label="Lineage spotlight"
-      aria-hidden={!open}
-      inert={!open}
-      className={cx(
-        "shrink-0 overflow-hidden bg-surface transition-[width] duration-200 ease-out motion-reduce:transition-none",
-        open ? "w-88 border-l border-hairline" : "w-0",
-      )}
-    >
+    <aside aria-label="Lineage spotlight" aria-hidden={!open} inert={!open} className={sheet}>
       <div className="flex h-full w-88 flex-col">
         <header className="flex shrink-0 items-start gap-2 border-b border-hairline px-4 pt-3 pb-3">
           <div className="min-w-0 flex-1">
@@ -124,6 +141,15 @@ export function LineageSpotlight() {
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            {shown && !loading && (
+              <IconButton
+                label={`Select the branch ${shown.lineage.created_in.branch_name}`}
+                size="sm"
+                onClick={() => void selectBranch(shown.lineage.created_in.branch_id)}
+              >
+                <GitBranch />
+              </IconButton>
+            )}
             {shown?.details && !loading && (
               <CopyMenu
                 sha={shown.details.sha}
@@ -197,7 +223,7 @@ export function LineageSpotlight() {
   );
 }
 
-function MessageBody({ body }: { body: string }) {
+export function MessageBody({ body }: { body: string }) {
   const lines = useMemo(() => reflowMessage(body), [body]);
   return (
     <div className="border-l border-hairline-strong pl-3 text-[11.5px] leading-relaxed text-ink-secondary">
@@ -216,104 +242,6 @@ function MessageBody({ body }: { body: string }) {
             {line.text}
           </p>
         ),
-      )}
-    </div>
-  );
-}
-
-function splitPath(path: string): { dir: string; base: string } {
-  const i = path.lastIndexOf("/");
-  return i < 0 ? { dir: "", base: path } : { dir: path.slice(0, i), base: path.slice(i + 1) };
-}
-
-function FileRow({
-  file,
-  isOpen,
-  diff,
-  onToggle,
-}: {
-  file: ChangedFile;
-  isOpen: boolean;
-  diff: FileDiff | undefined;
-  onToggle: () => void;
-}) {
-  const { dir, base } = splitPath(file.path);
-  return (
-    <li>
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={isOpen}
-        title={file.old_path ? `${file.old_path} → ${file.path}` : file.path}
-        className={cx(
-          "flex h-7 w-full items-center gap-2 px-4 text-left text-[11px] transition-colors hover:bg-hover",
-          isOpen && "bg-hover",
-          FOCUS_RING,
-        )}
-      >
-        <ChevronRight
-          className={cx(
-            "h-3 w-3 shrink-0 text-ink-muted transition-transform duration-150",
-            isOpen && "rotate-90",
-          )}
-        />
-        <StatusBadge change={file.status} />
-        {/* Name first so it never truncates away; the directory gives way instead. */}
-        <span className="flex min-w-0 flex-1 items-baseline gap-1.5 font-mono">
-          <span className="max-w-full shrink-0 truncate text-ink">{base}</span>
-          {dir && <span className="min-w-0 truncate text-[10px] text-ink-muted">{dir}</span>}
-        </span>
-        <span className="shrink-0 font-mono text-[10px] text-diff-add-ink tabular-nums">
-          +{file.additions}
-        </span>
-        <span className="shrink-0 font-mono text-[10px] text-diff-del-ink tabular-nums">
-          −{file.deletions}
-        </span>
-      </button>
-      {isOpen && <DiffView diff={diff} />}
-    </li>
-  );
-}
-
-const LINE: Record<string, string> = {
-  Addition: "bg-diff-add-bg text-diff-add-ink",
-  Deletion: "bg-diff-del-bg text-diff-del-ink",
-  HunkHeader: "bg-hover text-ink-muted",
-  Context: "text-ink-secondary",
-};
-
-const SIGN: Record<string, string> = { Addition: "+", Deletion: "−", HunkHeader: "", Context: "" };
-
-function DiffView({ diff }: { diff: FileDiff | undefined }) {
-  const message = !diff
-    ? "Loading diff…"
-    : diff.is_binary
-      ? "Binary file"
-      : diff.lines.length === 0
-        ? "No text changes"
-        : null;
-  return (
-    <div className="max-h-72 overflow-auto border-y border-hairline bg-canvas font-mono text-[10.5px] leading-[17px]">
-      {message ? (
-        <div className="px-4 py-2 text-ink-muted">{message}</div>
-      ) : (
-        <div className="inline-block min-w-full py-1">
-          {diff!.lines.map((line, i) => (
-            <div key={i} data-kind={line.kind} className={cx("flex pr-3", LINE[line.kind])}>
-              <span className="w-9 shrink-0 pr-1.5 text-right text-ink-muted/70 select-none">
-                {line.old_line ?? ""}
-              </span>
-              <span className="w-9 shrink-0 pr-1.5 text-right text-ink-muted/70 select-none">
-                {line.new_line ?? ""}
-              </span>
-              <span className="w-3 shrink-0 select-none">{SIGN[line.kind]}</span>
-              <span className="whitespace-pre">{line.content}</span>
-            </div>
-          ))}
-          {diff!.truncated && (
-            <div className="px-4 py-2 text-signal-active">Diff truncated at 2,000 lines</div>
-          )}
-        </div>
       )}
     </div>
   );

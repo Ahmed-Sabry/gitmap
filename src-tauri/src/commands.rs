@@ -6,7 +6,7 @@ use tauri::{AppHandle, State};
 use crate::engine::RepoEngine;
 use crate::error::GitMapError;
 use crate::models::{
-    ChangedFile, CommitDetails, FileDiff, GraphPayload, LineageInfo, RepoSummary, SearchHit,
+    BranchChanges, BranchReview, ChangedFile, CommitDetails, FileDiff, GraphPayload, LineageInfo, RepoSummary, SearchHit,
     TimeWindow,
 };
 use crate::watcher::{start_watcher, RepoWatcher};
@@ -133,6 +133,52 @@ pub async fn get_file_diff(
     tauri::async_runtime::spawn_blocking(move || {
         let guard = engine.read().unwrap();
         guard.get_file_diff(&sha, &path)
+    })
+    .await
+    .map_err(|e| GitMapError::GraphRead(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn get_branch_review(
+    state: State<'_, SessionManager>,
+    repo_id: String,
+    branch_id: String,
+) -> Result<BranchReview, GitMapError> {
+    let engine = state.get_engine(&repo_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = engine.read().unwrap();
+        guard.get_branch_review(&branch_id)
+    })
+    .await
+    .map_err(|e| GitMapError::GraphRead(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn get_branch_changes(
+    state: State<'_, SessionManager>,
+    repo_id: String,
+    branch_id: String,
+) -> Result<BranchChanges, GitMapError> {
+    let engine = state.get_engine(&repo_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = engine.read().unwrap();
+        guard.get_branch_changes(&branch_id)
+    })
+    .await
+    .map_err(|e| GitMapError::GraphRead(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn get_branch_file_diff(
+    state: State<'_, SessionManager>,
+    repo_id: String,
+    branch_id: String,
+    path: String,
+) -> Result<FileDiff, GitMapError> {
+    let engine = state.get_engine(&repo_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = engine.read().unwrap();
+        guard.get_branch_file_diff(&branch_id, &path)
     })
     .await
     .map_err(|e| GitMapError::GraphRead(e.to_string()))?

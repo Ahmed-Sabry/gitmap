@@ -90,7 +90,7 @@ export function BranchSidebar() {
       <button
         key={b.id}
         type="button"
-        onClick={() => void selectBranch(b.id)}
+        onClick={() => void selectBranch(b.id, { fit: true })}
         aria-current={selected || undefined}
         title={`${b.display_name} · ${branchStatusLabel(b.status)} · ${commits} commit${commits === 1 ? "" : "s"}`}
         className={cx(

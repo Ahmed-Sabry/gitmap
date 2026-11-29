@@ -5,6 +5,7 @@ pub mod lineage;
 pub mod loader;
 pub mod naming;
 pub mod reconstruct;
+pub mod review;
 pub mod search;
 pub mod trunk;
 
@@ -18,11 +19,12 @@ use crate::engine::loader::{load_from_repo, open_repo, read_ref_snapshot, Commit
 use crate::engine::reconstruct::{
     reconstruct_branches, spine_branch, spine_parent, ReconstructedGraph,
 };
+use crate::engine::review::{compare_base, compute_branch_review, describe_compare_base};
 use crate::engine::search::search_graph;
 use crate::engine::trunk::default_trunk_patterns;
 use crate::error::GitMapError;
 use crate::models::{
-    Author, BranchContainer, ChangedFile, CommitDetails, CommitNode, FileDiff, GraphPayload,
+    Author, BranchChanges, BranchContainer, BranchReview, ChangedFile, CommitDetails, CommitNode, FileDiff, GraphPayload,
     LineageInfo, MergeEdge, MergeType, RepoSummary, SearchHit, TimeWindow,
 };
 
@@ -195,6 +197,49 @@ impl RepoEngine {
             self.diff_base(idx),
             path,
         )
+    }
+
+    fn container_idx(&self, branch_id: &str) -> Result<usize, GitMapError> {
+        self.reconstructed
+            .containers
+            .iter()
+            .position(|c| c.id == branch_id)
+            .ok_or_else(|| GitMapError::BranchNotFound(branch_id.to_string()))
+    }
+
+    pub fn get_branch_review(&self, branch_id: &str) -> Result<BranchReview, GitMapError> {
+        let c_idx = self.container_idx(branch_id)?;
+        Ok(compute_branch_review(
+            &self.arena,
+            &self.reconstructed,
+            &self.commit_merge_types,
+            c_idx,
+        ))
+    }
+
+    /// The branch's cumulative changes, compare base -> tip. Empty for a trunk with no base.
+    pub fn get_branch_changes(&self, branch_id: &str) -> Result<BranchChanges, GitMapError> {
+        let c_idx = self.container_idx(branch_id)?;
+        let tip = self.reconstructed.containers[c_idx].tip_commit_idx;
+        let files = match compare_base(&self.arena, &self.reconstructed, c_idx) {
+            Some((base, _)) => {
+                diff::get_changed_files(&self.repo.to_thread_local(), &self.arena, tip, Some(base))?
+            }
+            None => Vec::new(),
+        };
+        Ok(BranchChanges {
+            branch_id: branch_id.to_string(),
+            base: describe_compare_base(&self.arena, &self.reconstructed, c_idx),
+            tip_sha: self.arena.commits[tip as usize].sha.clone(),
+            files,
+        })
+    }
+
+    pub fn get_branch_file_diff(&self, branch_id: &str, path: &str) -> Result<FileDiff, GitMapError> {
+        let c_idx = self.container_idx(branch_id)?;
+        let tip = self.reconstructed.containers[c_idx].tip_commit_idx;
+        let base = compare_base(&self.arena, &self.reconstructed, c_idx).map(|(b, _)| b);
+        diff::get_file_diff(&self.repo.to_thread_local(), &self.arena, tip, base, path)
     }
 
     /// The parent a commit's changes are shown against: the one its lane continues through.

@@ -15,6 +15,9 @@ pub enum GitMapError {
     #[error("Commit '{0}' not found")]
     CommitNotFound(String),
 
+    #[error("Branch '{0}' not found")]
+    BranchNotFound(String),
+
     #[error("Failed to compute diff: {0}")]
     DiffError(String),
 }

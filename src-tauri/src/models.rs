@@ -247,6 +247,129 @@ pub struct LineageInfo {
     pub highlight_edge_ids: Vec<String>,
 }
 
+// ---------------------------------------------------------------------------------------
+// Branch review: everything about one lane, over its whole history (not the time window).
+
+/// One commit of a reviewed branch.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ReviewCommit {
+    pub sha: String,
+    pub short_sha: String,
+    pub summary: String,
+    pub author: String,
+    pub timestamp: i64,
+    pub parent_count: usize,
+    pub merge_type: MergeType,
+    /// For a merge commit: the lane it brought in, when that lane is known.
+    pub merged_branch_id: Option<String>,
+    pub merged_branch_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct ReviewAuthor {
+    pub name: String,
+    pub commits: usize,
+}
+
+/// A merge between the reviewed branch and another lane, in either direction.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct BranchLink {
+    pub edge_id: String,
+    /// The lane on the other side of the merge.
+    pub branch_id: String,
+    pub branch_name: String,
+    pub branch_status: BranchStatus,
+    pub merge_type: MergeType,
+    pub is_inferred: bool,
+    pub merge_commit_sha: String,
+    pub merge_commit_short_sha: String,
+    pub merge_timestamp: i64,
+    pub merger: String,
+    /// The last commit of the source lane that the merge brought in.
+    pub source_tip_sha: String,
+    pub source_tip_short_sha: String,
+}
+
+/// A lane taken from (forked off) the reviewed branch.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct BranchChild {
+    pub branch_id: String,
+    pub branch_name: String,
+    pub status: BranchStatus,
+    pub kind: BranchKind,
+    pub fork_commit_sha: String,
+    pub fork_commit_short_sha: String,
+    pub fork_timestamp: i64,
+    pub commit_count: usize,
+    /// The child was merged back into the reviewed branch.
+    pub merged_back: bool,
+}
+
+/// The commit a branch's cumulative changes are shown against.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct CompareBase {
+    pub sha: String,
+    pub short_sha: String,
+    pub summary: String,
+    pub timestamp: i64,
+    /// The lane the base commit lives on.
+    pub branch_id: Option<String>,
+    pub branch_name: Option<String>,
+    /// How the base was chosen: "merge-base" or "fork-point".
+    pub method: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct BranchReview {
+    pub branch_id: String,
+    pub branch_name: String,
+    pub kind: BranchKind,
+    pub status: BranchStatus,
+    pub name_source: NameSource,
+    pub refs: Vec<String>,
+    pub pr_number: Option<u64>,
+    pub tip_sha: String,
+    pub total_commits: usize,
+    /// Oldest -> newest; only the newest `MAX_REVIEW_COMMITS` when the lane is longer.
+    pub commits: Vec<ReviewCommit>,
+    pub authors: Vec<ReviewAuthor>,
+    pub first_ts: i64,
+    pub last_ts: i64,
+    pub taken_from: Option<LineageOrigin>,
+    /// Merges of this lane into other lanes, oldest first.
+    pub merged_into: Vec<BranchLink>,
+    /// Merges of other lanes into this one (forward merges and syncs from its parent), oldest first.
+    pub merged_in: Vec<BranchLink>,
+    pub merged_in_total: usize,
+    /// Pulls of the lane's own remote work (`git pull` merges).
+    pub pulls: usize,
+    /// Lanes taken from this one, oldest fork first.
+    pub children: Vec<BranchChild>,
+    pub children_total: usize,
+    /// Where the lane's tip ended up: direct target, lanes reached later, containing tags.
+    pub destination: LineageDestination,
+    pub compare_base: Option<CompareBase>,
+    pub highlight_shas: Vec<String>,
+    pub highlight_branch_ids: Vec<String>,
+    pub highlight_edge_ids: Vec<String>,
+}
+
+/// A branch's cumulative changes, compare base -> tip.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct BranchChanges {
+    pub branch_id: String,
+    pub base: Option<CompareBase>,
+    pub tip_sha: String,
+    pub files: Vec<ChangedFile>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct CommitDetails {

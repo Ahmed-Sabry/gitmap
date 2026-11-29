@@ -25,6 +25,13 @@ export type { DiffLine } from "./generated/DiffLine";
 export type { FileDiff } from "./generated/FileDiff";
 export type { SearchHitKind } from "./generated/SearchHitKind";
 export type { SearchHit } from "./generated/SearchHit";
+export type { ReviewCommit } from "./generated/ReviewCommit";
+export type { ReviewAuthor } from "./generated/ReviewAuthor";
+export type { BranchLink } from "./generated/BranchLink";
+export type { BranchChild } from "./generated/BranchChild";
+export type { CompareBase } from "./generated/CompareBase";
+export type { BranchReview } from "./generated/BranchReview";
+export type { BranchChanges } from "./generated/BranchChanges";
 
 export type { GraphPayload as WireGraphPayload } from "./generated/GraphPayload";
 export type { BranchContainer as WireBranch } from "./generated/BranchContainer";
@@ -109,6 +116,13 @@ export interface GraphPayload {
   max_ts: number;
   max_col: number;
   max_row: number;
+}
+
+/** What the map's spotlight highlights: a commit's lineage or a selected branch's relatives. */
+export interface Highlight {
+  highlight_shas: string[];
+  highlight_branch_ids: string[];
+  highlight_edge_ids: string[];
 }
 
 // ---- Frontend-only state ---------------------------------------------------------------

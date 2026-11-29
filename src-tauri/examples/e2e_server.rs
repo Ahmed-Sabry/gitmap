@@ -443,6 +443,21 @@ fn invoke(st: &mut State, command: &str, args: &Value) -> Result<Value, String> 
                 .get_file_diff(str_arg(args, "sha")?, str_arg(args, "path")?)
                 .map_err(|e| e.to_string())?,
         ),
+        "get_branch_review" => to_json(
+            engine
+                .get_branch_review(str_arg(args, "branchId")?)
+                .map_err(|e| e.to_string())?,
+        ),
+        "get_branch_changes" => to_json(
+            engine
+                .get_branch_changes(str_arg(args, "branchId")?)
+                .map_err(|e| e.to_string())?,
+        ),
+        "get_branch_file_diff" => to_json(
+            engine
+                .get_branch_file_diff(str_arg(args, "branchId")?, str_arg(args, "path")?)
+                .map_err(|e| e.to_string())?,
+        ),
         "search" => {
             let limit = args["limit"].as_u64().unwrap_or(50) as usize;
             to_json(engine.search(str_arg(args, "query")?, limit))

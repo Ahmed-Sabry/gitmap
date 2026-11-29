@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { AlertTriangle, FolderOpen, Info, X } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { BranchCanvas } from "./components/BranchCanvas";
+import { BranchReviewView } from "./components/BranchReview";
 import { BranchSidebar } from "./components/BranchSidebar";
 import { CommandPalette } from "./components/CommandPalette";
 import { LineageSpotlight } from "./components/LineageSpotlight";
@@ -37,8 +38,10 @@ export function App() {
   const toggleSidebar = useGitMapStore((s) => s.toggleSidebar);
   const loadSettings = useGitMapStore((s) => s.loadSettings);
   const autoCollapseSidebar = useGitMapStore((s) => s.autoCollapseSidebar);
-  const spotlightOpen = useGitMapStore((s) => s.selectedCommitSha !== null);
+  // The right-hand sheet: the lineage spotlight for a commit, the inspector for a branch.
+  const spotlightOpen = useGitMapStore((s) => s.selectedCommitSha !== null || s.selectedBranchId !== null);
   const goBack = useGitMapStore((s) => s.goBack);
+  const reviewOpen = useGitMapStore((s) => s.reviewBranchId !== null);
   const setShortcutsOpen = useGitMapStore((s) => s.setShortcutsOpen);
   const goForward = useGitMapStore((s) => s.goForward);
   // Paths being dragged over the window, or null when nothing is.
@@ -174,10 +177,14 @@ export function App() {
         </Banner>
       )}
 
-      <div className="flex min-h-0 flex-1">
-        <BranchSidebar />
-        <BranchCanvas onOpenRepo={handleOpenRepo} />
-        <LineageSpotlight />
+      <div className="relative flex min-h-0 flex-1">
+        {/* Branch Review covers the map area; the map underneath is out of reach meanwhile. */}
+        <div className="flex min-h-0 min-w-0 flex-1" inert={reviewOpen}>
+          <BranchSidebar />
+          <BranchCanvas onOpenRepo={handleOpenRepo} />
+          <LineageSpotlight />
+        </div>
+        <BranchReviewView />
       </div>
 
       <CommandPalette />

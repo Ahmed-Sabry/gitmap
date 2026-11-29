@@ -32,6 +32,8 @@ test("right-clicking a commit offers copy and navigation actions", covers("map.c
     "Show lineage",
     "Copy SHA",
     "Copy summary",
+    "Select branch",
+    /Review branch/,
     "Copy branch name",
     /Fit this lane/,
     /Go to fork point/,
@@ -53,7 +55,8 @@ test("right-clicking a lane offers lane actions; Escape closes the menu", covers
   const p = await app.lanePoint("live:feature/search");
   await page.mouse.click(p.x, p.y, { button: "right" });
   const menu = page.getByRole("menu", { name: "Lane actions" });
-  await expect(menu.getByRole("menuitem").first()).toHaveText("Copy branch name");
+  await expect(menu.getByRole("menuitem").first()).toHaveText("Select branch");
+  await expect(menu.getByRole("menuitem", { name: "Copy branch name" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   // Escape closed the menu only, and focus is back on the map.

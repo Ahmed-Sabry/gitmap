@@ -27,10 +27,20 @@ const GROUPS: [string, Row[]][] = [
       [[["↑"]], "Where the lane was forked from"],
       [[["↓"]], "Where the lane was merged"],
       [[["Home"], ["End"]], "First / last commit on the lane"],
+      [[["↵"]], "Step into the selected branch (its newest commit)"],
+      [[["R"]], "Review the selected branch"],
       [[["F"]], "Fit the whole map"],
       [[["Esc"]], "Clear the selection"],
-      [[["⇧", "F10"]], "Actions for the selected commit"],
+      [[["⇧", "F10"]], "Actions for the selected commit or branch"],
       [[[MOD_KEY, "scroll"]], "Zoom (or pinch)"],
+    ],
+  ],
+  [
+    "Branch Review",
+    [
+      [[["←"], ["→"]], "Previous / next tab"],
+      [[["↑"], ["↓"]], "Previous / next commit in the list"],
+      [[["Esc"]], "Back to the map"],
     ],
   ],
   [

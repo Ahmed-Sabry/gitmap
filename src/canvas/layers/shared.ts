@@ -1,4 +1,4 @@
-import type { BranchStatus, LineageInfo } from "../../types/gitmap";
+import type { BranchStatus, Highlight } from "../../types/gitmap";
 import { getCanvasTheme, signalForStatus, type CanvasTheme } from "../../theme/canvasTheme";
 import type { SceneGeometry } from "../layoutGeometry";
 import type { ViewportState, WorldRect } from "../viewport";
@@ -44,7 +44,7 @@ export interface LaneLabel {
 
 const DIMMED_ALPHA = 0.18;
 
-export function buildSpotlight(lineage: LineageInfo | null, progress: number): Spotlight {
+export function buildSpotlight(lineage: Highlight | null, progress: number): Spotlight {
   return {
     active: !!lineage && progress > 0,
     progress: lineage ? Math.max(0, Math.min(1, progress)) : 0,
