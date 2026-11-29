@@ -1,0 +1,4 @@
+This file makes GitMap portable: while it sits next to GitMap.exe, settings and
+browser data are kept in the "data" folder beside it instead of your user profile.
+
+Delete this file to use the standard per-user locations instead.

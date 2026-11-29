@@ -3,6 +3,9 @@ name: Release
 # Pushing a `v*` tag builds installers and attaches them to a draft GitHub release.
 # Running the workflow by hand builds the same installers as workflow artifacts only.
 #
+# Windows also gets a portable zip: the bare executable plus `portable.txt`, which makes the app
+# keep its data in a folder next to itself (see src-tauri/src/portable.rs).
+#
 # Signing is optional: each platform signs when its secrets are set and builds unsigned otherwise.
 #   macOS (Developer ID + notarization): APPLE_CERTIFICATE (base64 .p12),
 #     APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_PASSWORD
@@ -33,6 +36,7 @@ jobs:
             args: --target x86_64-pc-windows-msvc
             bundle_dir: src-tauri/target/x86_64-pc-windows-msvc/release/bundle
             artifact: gitmap-windows-x64
+            portable_arch: x64
           # WiX (MSI) cannot target ARM64, so ARM64 ships the NSIS installer only.
           - name: Windows (ARM64)
             runner: windows-latest
@@ -40,6 +44,7 @@ jobs:
             args: --target aarch64-pc-windows-msvc --bundles nsis
             bundle_dir: src-tauri/target/aarch64-pc-windows-msvc/release/bundle
             artifact: gitmap-windows-arm64
+            portable_arch: arm64
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     steps:
@@ -90,6 +95,25 @@ jobs:
           releaseDraft: true
           args: ${{ matrix.args }}
 
+      - name: Package the portable zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $zip = "portable/GitMap_${version}_${{ matrix.portable_arch }}-portable.zip"
+          New-Item -ItemType Directory -Force portable/GitMap | Out-Null
+          Copy-Item "${{ matrix.bundle_dir }}/../gitmap.exe" portable/GitMap/GitMap.exe
+          Copy-Item src-tauri/portable.txt portable/GitMap/
+          Compress-Archive -Path portable/GitMap -DestinationPath $zip
+          "PORTABLE_ZIP=$zip" >> $env:GITHUB_ENV
+
+      - name: Attach the portable zip to the release
+        if: runner.os == 'Windows' && github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" $env:PORTABLE_ZIP --clobber
+
       - name: Upload installers
         if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v4
@@ -99,4 +123,5 @@ jobs:
             ${{ matrix.bundle_dir }}/dmg/*.dmg
             ${{ matrix.bundle_dir }}/msi/*.msi
             ${{ matrix.bundle_dir }}/nsis/*.exe
+            portable/*.zip
           if-no-files-found: error
