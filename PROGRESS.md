@@ -9,6 +9,7 @@ Tracks Phase 1 (MVP) implementation status against [git_branch_lineage_visualize
 - **Branch Reconstruction & Naming (`engine/trunk.rs`, `engine/reconstruct.rs`, `engine/naming.rs`):** Configurable trunk spine anchoring (`main`, `master`, `develop`, `trunk`, `release/*`), live branch grouping, deleted Ghost Branch reconstruction (including sub-branches and multi-merge continuations), and name recovery for standard Git, GitHub PR, GitLab MR, Bitbucket, Azure DevOps, and SHA fallbacks.
 - **Classification & Layout (`engine/classify.rs`, `engine/layout.rs`):** Classifies `ForwardMerge`, `SyncBackMerge`, and `SquashInferred` commits, flags rebase hints, and computes compact topological `(column, swimlane_row)` coordinates with non-overlapping row packing.
 - **Lineage, Search & Diffs (`engine/lineage.rs`, `engine/search.rs`, `engine/diff.rs`):** 3-step Lineage Spotlight (`taken_from`, `created_in`, `merged_into` + binary-searched downstream reach and tags), fuzzy search (`nucleo-matcher`), changed-file stats, and line-level unified diffs (2,000-line cap + binary detection).
+- **Foxtrot merges (`engine/reconstruct.rs`):** when a trunk or live branch was fast-forwarded onto a merge made on another branch ("Merge branch 'main' into feature"), its lane follows the merge's second parent (its own history) and the first parent becomes a lane named after the "into" target, shown as a forward merge. cs249r_book has 26 such merges on `dev`, git/git 57 on `master`.
 - **Edge-case snapshots (`src-tauri/tests/edge_case_snapshots.rs`):** `insta` snapshots of the reconstructed lanes, edges, merge types and lineage for octopus and criss-cross merges, a foxtrot merge (main fast-forwarded onto a merge of main into a feature), work on a detached HEAD, and shallow, bare and linked-worktree checkouts.
 - **Light theme for the whole UI (`index.css`):** the theme toggle now sets `data-theme` on the root, and light mode mirrors the Tailwind colour scales the panels use (slate and six accent hues) around their 500 step, so panels, sidebar, toolbar, spotlight, diffs, palette and modals follow the canvas theme without per-element classes.
 - **Custom date range (`components/DateRangePicker.tsx`):** a toolbar "Range" popover with from/to dates (whole local days, bounded by the repository's first and last commit) applies `TimeWindow::Custom`; the button shows the active range.
@@ -28,7 +29,7 @@ Tracks Phase 1 (MVP) implementation status against [git_branch_lineage_visualize
 ## Still Not Done
 
 ### Testing & Benchmarks
-- Snapshot coverage for wrong-direction (swapped P1/P2) merges beyond the foxtrot case, and for repositories with submodules or replace refs.
+- Snapshot coverage for repositories with submodules or replace refs; foxtrot detection inside deleted (ghost) branches, whose real name is unknown.
 - `criterion` regression benchmarks in CI, and a measured run beyond 100k commits (e.g. `rust-lang/rust`).
 - `eslint` / `prettier` configuration.
 
