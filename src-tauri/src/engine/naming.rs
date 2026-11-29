@@ -41,6 +41,47 @@ static SQUASH_PR_RE: LazyLock<Regex> =
 static MR_SUFFIX_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\(!(\d+)\)\s*$").expect("valid regex"));
 
+/// `git merge a b c` writes "Merge branches 'a', 'b' and 'c'" (or "remote-tracking branches"),
+/// optionally followed by " of <url>" and " into <target>".
+static OCTOPUS_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^Merge (remote-tracking )?branches (.+?)(?: of (\S+))?(?: into '?([^'\s]+)'?)?$")
+        .expect("valid regex")
+});
+
+static QUOTED_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"'([^']+)'").expect("valid regex"));
+
+/// Like [`recover_branch_name`], for the merge's parent at `parent_pos` (1 for the second
+/// parent, 2 for the third, ...). Octopus merges list one branch per merged parent, in order.
+pub fn recover_branch_name_for_parent(
+    message: &str,
+    fallback_sha: &str,
+    parent_pos: usize,
+) -> RecoveredBranchName {
+    let first_line = message.lines().next().unwrap_or("").trim();
+    if let Some(caps) = OCTOPUS_RE.captures(first_line) {
+        let names: Vec<&str> = QUOTED_RE
+            .captures_iter(&caps[2])
+            .filter_map(|c| c.get(1).map(|m| m.as_str()))
+            .collect();
+        if let Some(raw) = parent_pos.checked_sub(1).and_then(|i| names.get(i)) {
+            let remote_tracking = caps.get(1).is_some();
+            let name = if remote_tracking {
+                raw.split_once('/').map(|(_, b)| b).unwrap_or(raw)
+            } else {
+                raw
+            };
+            return RecoveredBranchName {
+                name: name.to_string(),
+                pr_number: None,
+                target_hint: caps.get(4).map(|m| m.as_str().to_string()),
+                source: NameSource::MergeMessage,
+                from_remote: remote_tracking || caps.get(3).is_some(),
+            };
+        }
+    }
+    recover_branch_name(message, fallback_sha)
+}
+
 /// Extracts a logical branch name and optional PR number from a merge commit message.
 pub fn recover_branch_name(message: &str, fallback_sha: &str) -> RecoveredBranchName {
     let first_line = message.lines().next().unwrap_or("").trim();
@@ -154,6 +195,38 @@ mod tests {
         assert_eq!(res.name, "feature/checkout");
         assert_eq!(res.target_hint.as_deref(), Some("develop"));
         assert_eq!(res.source, NameSource::MergeMessage);
+    }
+
+    #[test]
+    fn names_each_parent_of_an_octopus_merge() {
+        let msg = "Merge branches 'topic/a', 'topic/b' and 'topic/c' into develop";
+        let names: Vec<_> = (1..=3)
+            .map(|k| recover_branch_name_for_parent(msg, "a1b2c3d", k))
+            .map(|r| (r.name, r.target_hint, r.from_remote))
+            .collect();
+        let develop = Some("develop".to_string());
+        assert_eq!(
+            names,
+            vec![
+                ("topic/a".to_string(), develop.clone(), false),
+                ("topic/b".to_string(), develop.clone(), false),
+                ("topic/c".to_string(), develop, false),
+            ]
+        );
+
+        let remote = recover_branch_name_for_parent(
+            "Merge remote-tracking branches 'origin/x' and 'origin/y'",
+            "a1b2c3d",
+            2,
+        );
+        assert_eq!((remote.name.as_str(), remote.from_remote), ("y", true));
+
+        // A parent the message doesn't account for falls back to the SHA name.
+        let extra = recover_branch_name_for_parent("Merge branches 'a' and 'b'", "a1b2c3d", 3);
+        assert_eq!(extra.source, NameSource::Fallback);
+        // Single-branch messages are unaffected.
+        let single = recover_branch_name_for_parent("Merge branch 'feature/x'", "a1b2c3d", 1);
+        assert_eq!(single.name, "feature/x");
     }
 
     #[test]

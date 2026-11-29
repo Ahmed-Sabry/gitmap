@@ -1,7 +1,7 @@
 use std::collections::{HashSet, VecDeque};
 
 use crate::engine::loader::CommitArena;
-use crate::engine::naming::recover_branch_name;
+use crate::engine::naming::recover_branch_name_for_parent;
 use crate::engine::trunk::select_trunks;
 use crate::models::{BranchKind, BranchStatus, MergeType, NameSource};
 
@@ -199,7 +199,13 @@ impl GhostBuilder {
             .full_message
             .as_deref()
             .unwrap_or(&merge_commit.summary);
-        let recovered = recover_branch_name(merge_msg, &arena.commits[pk_idx as usize].sha);
+        let parent_pos = merge_commit
+            .parents
+            .iter()
+            .position(|&p| p == pk_idx)
+            .unwrap_or(1);
+        let recovered =
+            recover_branch_name_for_parent(merge_msg, &arena.commits[pk_idx as usize].sha, parent_pos);
 
         // "Merge branch 'main' of github.com:org/repo" into main: the P2 side is the same
         // branch's remote work, not a separate (deleted) branch.
