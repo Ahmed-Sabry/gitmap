@@ -15,6 +15,7 @@ import type {
   WireGraphPayload,
 } from "../types/gitmap";
 import { decodeGraph } from "../types/decodeGraph";
+import { chooseInitialWindow } from "./initialWindow";
 
 /** Fetches the compact graph payload and expands it into the UI's SHA-keyed view. */
 async function fetchGraph(args: {
@@ -84,6 +85,10 @@ interface GitMapState {
   fileDiffs: Record<string, FileDiff>;
   expandedBranchIds: Record<string, boolean>;
   timeWindow: TimeWindow;
+  /** The current window was picked automatically for a large repository, not by the user. */
+  timeWindowAuto: boolean;
+  /** Informational banner, e.g. why a large repository opened on a time window. */
+  notice: string | null;
   filters: DeclutterFilters;
   zoomPercent: number;
   focusCommitSha: string | null;
@@ -116,6 +121,7 @@ interface GitMapState {
   loadFileDiff: (sha: string, path: string) => Promise<void>;
   toggleTheme: () => void;
   clearError: () => void;
+  clearNotice: () => void;
 }
 
 export const useGitMapStore = create<GitMapState>((set, get) => ({
@@ -130,6 +136,8 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   fileDiffs: {},
   expandedBranchIds: {},
   timeWindow: { kind: "all" },
+  timeWindowAuto: false,
+  notice: null,
   filters: {
     groupLinear: false,
     hideSyncMerges: false,
@@ -153,16 +161,21 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   },
 
   openRepository: async (path: string) => {
-    set({ loading: true, error: null });
+    set({ loading: true, error: null, notice: null });
     try {
       const savedPatterns = await readTrunkPatterns(path);
       const summary = await invoke<RepoSummary>("open_repository", {
         path,
         trunkPatterns: savedPatterns,
       });
+      const initial = chooseInitialWindow(
+        get().timeWindow,
+        get().timeWindowAuto,
+        summary.total_commits,
+      );
       const graph = await fetchGraph({
         repoId: summary.repo_id,
-        window: get().timeWindow,
+        window: initial.window,
       });
       const recents = await saveRecentRepo({
         path: summary.repo_path,
@@ -183,6 +196,11 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
         fileDiffs: {},
         loading: false,
         fitRequestNonce: get().fitRequestNonce + 1,
+        timeWindow: initial.window,
+        timeWindowAuto: initial.auto,
+        notice: initial.auto
+          ? `${summary.repo_name} has ${summary.total_commits.toLocaleString()} commits, so it opened on the last year of history. Choose All in the toolbar to load everything.`
+          : null,
       });
 
       if (firstCommit) {
@@ -214,7 +232,7 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   },
 
   setTimeWindow: async (window: TimeWindow) => {
-    set({ timeWindow: window });
+    set({ timeWindow: window, timeWindowAuto: false, notice: null });
     const { summary } = get();
     if (!summary) return;
     set({ loading: true });
@@ -405,4 +423,5 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   },
 
   clearError: () => set({ error: null }),
+  clearNotice: () => set({ notice: null }),
 }));
