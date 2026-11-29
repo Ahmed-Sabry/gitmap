@@ -20,7 +20,6 @@ export function App() {
   const theme = useGitMapStore((s) => s.theme);
   const notice = useGitMapStore((s) => s.notice);
   const clearNotice = useGitMapStore((s) => s.clearNotice);
-  const isSidebarOpen = useGitMapStore((s) => s.isSidebarOpen);
   const toggleSidebar = useGitMapStore((s) => s.toggleSidebar);
 
   useEffect(() => {
@@ -114,7 +113,7 @@ export function App() {
       )}
 
       <div className="flex min-h-0 flex-1">
-        {isSidebarOpen && <BranchSidebar />}
+        <BranchSidebar />
         <BranchCanvas onOpenRepo={handleOpenRepo} />
         <LineageSpotlight />
       </div>

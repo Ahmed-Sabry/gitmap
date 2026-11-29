@@ -48,3 +48,16 @@ export function pageWithSelection<T>(
   }
   return { shown, hidden: items.length - shown.length };
 }
+
+/**
+ * Lanes whose display name or any of their refs contains every whitespace-separated term of
+ * `query`, ignoring case. An empty query keeps every lane.
+ */
+export function filterLanes(lanes: BranchContainer[], query: string): BranchContainer[] {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return lanes;
+  return lanes.filter((lane) => {
+    const haystack = [lane.display_name, ...(lane.refs ?? [])].join("\n").toLowerCase();
+    return terms.every((t) => haystack.includes(t));
+  });
+}

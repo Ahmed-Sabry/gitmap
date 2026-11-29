@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BranchContainer } from "../../types/gitmap";
-import { groupLanesByName, pageWithSelection } from "../laneGroups";
+import { filterLanes, groupLanesByName, pageWithSelection } from "../laneGroups";
 
 function lane(
   id: string,
@@ -56,5 +56,26 @@ describe("pageWithSelection", () => {
     const items = Array.from({ length: 10 }, (_, i) => i);
     expect(pageWithSelection(items, 3, (i) => i === 8)).toEqual({ shown: [0, 1, 2, 8], hidden: 6 });
     expect(pageWithSelection(items, 3, (i) => i === 1)).toEqual({ shown: [0, 1, 2], hidden: 7 });
+  });
+});
+
+describe("filterLanes", () => {
+  const lanes = [
+    lane("a", "feature/Canvas-Ruler"),
+    { ...lane("b", "main"), refs: ["refs/remotes/origin/release-2"] },
+    lane("c", "fix/canvas-hud"),
+  ];
+
+  it("keeps everything for a blank query", () => {
+    expect(filterLanes(lanes, "  ")).toBe(lanes);
+  });
+
+  it("matches names case-insensitively, requiring every term", () => {
+    expect(filterLanes(lanes, "CANVAS").map((l) => l.id)).toEqual(["a", "c"]);
+    expect(filterLanes(lanes, "canvas fix").map((l) => l.id)).toEqual(["c"]);
+  });
+
+  it("matches a lane's refs too", () => {
+    expect(filterLanes(lanes, "release").map((l) => l.id)).toEqual(["b"]);
   });
 });
