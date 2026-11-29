@@ -2,6 +2,8 @@ import { Clock, FolderGit2, Maximize2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildSceneGeometry } from "../canvas/layoutGeometry";
 import { getMinimapTransform, minimapToWorld } from "../canvas/layers/minimap";
+import { RULER_HEIGHT } from "../canvas/layers/timeRuler";
+import { useSpotlightTransition } from "../canvas/useSpotlightTransition";
 import {
   hitTestBranch,
   hitTestCommit,
@@ -11,6 +13,7 @@ import {
 import {
   centerOnWorldPoint,
   fitRectInViewport,
+  getVisibleWorldRect,
   screenToWorld,
   type ViewportState,
   zoomAtPoint,
@@ -57,6 +60,8 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   const [hoveredCommitSha, setHoveredCommitSha] = useState<string | null>(null);
   const [hoveredBranchId, setHoveredBranchId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [minimapDrag, setMinimapDrag] = useState(false);
+  const spotlight = useSpotlightTransition(lineage);
   // Bumped once the bundled faces are ready: canvas text never re-renders on its own when a
   // webfont arrives, so the first frames would otherwise keep the fallback face.
   const [fontEpoch, setFontEpoch] = useState(0);
@@ -166,7 +171,8 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
         selectedCommitSha,
         hoveredCommitSha,
         hoveredBranchId,
-        lineage,
+        lineage: spotlight.lineage,
+        spotlightProgress: spotlight.progress,
       });
 
       const mini = minimapRef.current;
@@ -198,7 +204,8 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     selectedCommitSha,
     hoveredCommitSha,
     hoveredBranchId,
-    lineage,
+    spotlight.lineage,
+    spotlight.progress,
     fontEpoch,
   ]);
 
@@ -259,6 +266,12 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
       return;
     }
 
+    if (sy < RULER_HEIGHT) {
+      // The pinned time ruler covers whatever is beneath it.
+      setHoveredCommitSha(null);
+      setHoveredBranchId(null);
+      return;
+    }
     const world = screenToWorld(vp, sx, sy);
     const hitC = hitTestCommit(scene, world.x, world.y, 14 / vp.zoom);
     setHoveredCommitSha(hitC?.commit.sha ?? null);
@@ -277,6 +290,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     if (wasMoved) return;
 
     const rect = e.currentTarget.getBoundingClientRect();
+    if (e.clientY - rect.top < RULER_HEIGHT) return;
     const world = screenToWorld(vp, e.clientX - rect.left, e.clientY - rect.top);
 
     const hitC = hitTestCommit(scene, world.x, world.y, 16 / vp.zoom);
@@ -312,11 +326,48 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     }
   };
 
-  const handleMinimapClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  // Minimap: press to jump, drag to pan. Grabbing inside the reticle keeps the grab offset so
+  // the view doesn't snap its centre to the pointer.
+  const minimapGrabRef = useRef<{ dx: number; dy: number } | null>(null);
+
+  const minimapWorldPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const t = getMinimapTransform(scene.worldBounds, MINIMAP_W, MINIMAP_H);
-    const w = minimapToWorld(t, e.clientX - rect.left, e.clientY - rect.top);
-    setVp((prev) => centerOnWorldPoint(prev, w.x, w.y, size.width, size.height));
+    return minimapToWorld(t, e.clientX - rect.left, e.clientY - rect.top);
+  };
+
+  const centerViewOn = (wx: number, wy: number) => {
+    setVp((prev) => centerOnWorldPoint(prev, wx, wy, size.width, size.height));
+  };
+
+  const handleMinimapPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const w = minimapWorldPoint(e);
+    const vis = getVisibleWorldRect(vp, size.width, size.height);
+    const inside =
+      w.x >= vis.x && w.x <= vis.x + vis.width && w.y >= vis.y && w.y <= vis.y + vis.height;
+    const grab = inside
+      ? { dx: w.x - (vis.x + vis.width / 2), dy: w.y - (vis.y + vis.height / 2) }
+      : { dx: 0, dy: 0 };
+    minimapGrabRef.current = grab;
+    setMinimapDrag(true);
+    centerViewOn(w.x - grab.dx, w.y - grab.dy);
+  };
+
+  const handleMinimapPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const grab = minimapGrabRef.current;
+    if (!grab) return;
+    const w = minimapWorldPoint(e);
+    centerViewOn(w.x - grab.dx, w.y - grab.dy);
+  };
+
+  const endMinimapDrag = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    minimapGrabRef.current = null;
+    setMinimapDrag(false);
   };
 
   // Keyboard navigation along branch commits, fork parent, merge target
@@ -461,9 +512,12 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
           ref={minimapRef}
           width={MINIMAP_W}
           height={MINIMAP_H}
-          onClick={handleMinimapClick}
-          style={{ width: MINIMAP_W, height: MINIMAP_H }}
-          className="block cursor-pointer"
+          onPointerDown={handleMinimapPointerDown}
+          onPointerMove={handleMinimapPointerMove}
+          onPointerUp={endMinimapDrag}
+          onPointerCancel={endMinimapDrag}
+          style={{ width: MINIMAP_W, height: MINIMAP_H, touchAction: "none" }}
+          className={`block ${minimapDrag ? "cursor-grabbing" : "cursor-grab"}`}
         />
       </div>
 

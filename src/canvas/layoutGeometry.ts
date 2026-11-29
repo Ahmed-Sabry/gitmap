@@ -5,6 +5,7 @@ import type {
   GraphPayload,
   MergeEdge,
 } from "../types/gitmap";
+import { columnTimes, type ColumnTime } from "./timeTicks";
 import type { WorldRect } from "./viewport";
 
 export const COL_WIDTH = 152;
@@ -34,6 +35,8 @@ export interface SceneGeometry {
   commitBySha: Map<string, PositionedCommit>;
   edges: MergeEdge[];
   worldBounds: WorldRect;
+  /** One representative timestamp per occupied column, for the time ruler. */
+  columnTimes: ColumnTime[];
 }
 
 export function getLodLevel(zoom: number): "macro" | "mid" | "micro" {
@@ -67,6 +70,7 @@ export function buildSceneGeometry(
       commitBySha,
       edges: [],
       worldBounds: { x: 0, y: 0, width: 800, height: 500 },
+      columnTimes: [],
     };
   }
 
@@ -174,5 +178,7 @@ export function buildSceneGeometry(
       width: Math.max(800, maxX),
       height: Math.max(500, maxY),
     },
+    // From every commit in the window, so collapsed lanes don't leave holes in the time axis.
+    columnTimes: columnTimes(graph.commits),
   };
 }
