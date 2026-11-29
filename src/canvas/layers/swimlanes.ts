@@ -133,10 +133,13 @@ export function drawLaneHeaders(lc: LayerContext) {
       const padX = 7;
       const gap = 6;
       const tabH = fontSize + 8;
-      const maxTabW = Math.max(24, w - 8);
-      const tabW = Math.min(maxTabW, padX * 2 + nameW + gap + countW);
-      const tx = x;
+      const fullW = padX * 2 + nameW + gap + countW;
+      // Pinned: while the lane's start is off the left edge, the tab rides along the edge, up to
+      // the lane's own end. A short lane's tab may run past its end, up to the next lane.
+      const tx = stickyLeft(x, w, view.x + 6 * px, fullW);
+      const tabW = Math.max(24, Math.min(fullW, pb.labelLimitX - 6 * px - tx));
       const ty = y - tabH + px; // overlap the outline so tab and lane read as one shape
+      const pinned = tx > x;
 
       // Tab: canvas-coloured base + the lane tint, outlined on three sides.
       ctx.beginPath();
@@ -158,9 +161,10 @@ export function drawLaneHeaders(lc: LayerContext) {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Cap continues up the tab's left edge.
+      // The cap marks where the lane starts, so a pinned tab gets a thin signal edge instead.
       ctx.fillStyle = ghost ? withAlpha(signal, 0.6) : signal;
-      ctx.fillRect(tx, ty + RADIUS, Math.min(CAP_PX * px, tabW / 2), y - ty - RADIUS + px);
+      const capW = pinned ? Math.max(px, 1.5 * px) : Math.min(CAP_PX * px, tabW / 2);
+      ctx.fillRect(tx, ty + RADIUS, capW, y - ty - RADIUS + px);
 
       const textY = ty + tabH / 2 + px;
       ctx.textBaseline = "middle";
@@ -168,11 +172,9 @@ export function drawLaneHeaders(lc: LayerContext) {
       const showCount = availName > 18;
       ctx.font = `600 ${fontSize}px ${theme.fonts.sans}`;
       ctx.fillStyle = ghost ? theme.inkSecondary : theme.ink;
-      ctx.fillText(
-        truncateText(ctx, name, showCount ? availName : tabW - padX * 2),
-        tx + padX,
-        textY,
-      );
+      const text = truncateText(ctx, name, showCount ? availName : tabW - padX * 2);
+      ctx.fillText(text, tx + padX, textY);
+      lc.labelSink?.push({ branchId: pb.branch.id, text, x: tx, y: ty, width: tabW, height: tabH });
       if (showCount) {
         ctx.font = `500 ${fontSize - 1}px ${theme.fonts.mono}`;
         ctx.fillStyle = theme.inkMuted;
@@ -202,19 +204,32 @@ export function drawLaneHeaders(lc: LayerContext) {
   }
 }
 
+/**
+ * Left edge for a lane's label: the lane's start, or the view's left edge while the start is
+ * scrolled off (never past the point where the label would overrun the lane's end).
+ */
+function stickyLeft(laneX: number, laneW: number, viewLeft: number, labelW: number): number {
+  if (viewLeft <= laneX) return laneX;
+  return Math.max(laneX, Math.min(viewLeft, laneX + laneW - labelW));
+}
+
 /** Macro-zoom label: a chip just right of the anchor cap, sized in screen pixels. */
 function drawInlineLabel(lc: LayerContext, pb: PositionedBranch, signal: string, ghost: boolean) {
-  const { ctx, theme, px } = lc;
+  const { ctx, theme, px, view } = lc;
   const { x, y, width: w, height: h } = pb.rect;
   const laneScreenH = h / px;
-  if (laneScreenH < 12) return;
-
-  const font = Math.min(11, laneScreenH - 5) * px;
+  // Never below 9px text; on very thin lanes (minimum zoom) the chip overhangs the lane a little
+  // into the gap between rows, which stays clear.
+  const font = Math.max(9, Math.min(11, laneScreenH - 5)) * px;
   const padX = 5 * px;
   const chipH = font + 4 * px;
-  const left = x + (CAP_PX + 3) * px;
+  const start = x + (CAP_PX + 3) * px;
   ctx.font = `600 ${font}px ${theme.fonts.sans}`;
-  const text = truncateText(ctx, pb.branch.display_name, w - (left - x) - padX * 2 - 2 * px);
+  const fullW = ctx.measureText(pb.branch.display_name).width + padX * 2;
+  const left = stickyLeft(start, x + w - start, view.x + 6 * px, fullW);
+  // Room up to the next lane in the row, so short lanes still show a useful name.
+  const room = Math.min(fullW, pb.labelLimitX - 6 * px - left);
+  const text = truncateText(ctx, pb.branch.display_name, room - padX * 2);
   if (!text || text === "…") return;
   const chipW = ctx.measureText(text).width + padX * 2;
 
@@ -227,4 +242,12 @@ function drawInlineLabel(lc: LayerContext, pb: PositionedBranch, signal: string,
   ctx.fillStyle = ghost ? theme.inkSecondary : theme.ink;
   ctx.textBaseline = "middle";
   ctx.fillText(text, left + padX, y + h / 2 + 0.5 * px);
+  lc.labelSink?.push({
+    branchId: pb.branch.id,
+    text,
+    x: left,
+    y: y + h / 2 - chipH / 2,
+    width: chipW,
+    height: chipH,
+  });
 }

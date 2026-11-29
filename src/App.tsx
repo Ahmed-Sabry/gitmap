@@ -8,11 +8,19 @@ import { BranchSidebar } from "./components/BranchSidebar";
 import { CommandPalette } from "./components/CommandPalette";
 import { LineageSpotlight } from "./components/LineageSpotlight";
 import { Toolbar } from "./components/Toolbar";
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import { Toast } from "./components/Toast";
 import { TrunkSettingsModal } from "./components/TrunkSettingsModal";
 import { IconButton } from "./components/ui/IconButton";
-import { cx } from "./components/ui/styles";
+import { cx, FOCUS_RING } from "./components/ui/styles";
+import { friendlyError } from "./errorMessages";
 import { hasModKey } from "./platform";
 import { useGitMapStore } from "./store/useGitMapStore";
+
+/** Widths of the branch index and the lineage spotlight (w-60, w-88) and the smallest map. */
+const SIDEBAR_W = 240;
+const SPOTLIGHT_W = 352;
+const MIN_MAP_W = 560;
 
 export function App() {
   const openRepository = useGitMapStore((s) => s.openRepository);
@@ -20,33 +28,85 @@ export function App() {
   const refreshCurrentRepo = useGitMapStore((s) => s.refreshCurrentRepo);
   const error = useGitMapStore((s) => s.error);
   const clearError = useGitMapStore((s) => s.clearError);
+  const errorPath = useGitMapStore((s) => s.errorPath);
+  const recentRepos = useGitMapStore((s) => s.recentRepos);
+  const removeRecentRepo = useGitMapStore((s) => s.removeRecentRepo);
   const theme = useGitMapStore((s) => s.theme);
   const notice = useGitMapStore((s) => s.notice);
   const clearNotice = useGitMapStore((s) => s.clearNotice);
   const toggleSidebar = useGitMapStore((s) => s.toggleSidebar);
+  const loadSettings = useGitMapStore((s) => s.loadSettings);
+  const autoCollapseSidebar = useGitMapStore((s) => s.autoCollapseSidebar);
+  const spotlightOpen = useGitMapStore((s) => s.selectedCommitSha !== null);
+  const goBack = useGitMapStore((s) => s.goBack);
+  const setShortcutsOpen = useGitMapStore((s) => s.setShortcutsOpen);
+  const goForward = useGitMapStore((s) => s.goForward);
   // Paths being dragged over the window, or null when nothing is.
   const [dragPaths, setDragPaths] = useState<string[] | null>(null);
 
   useEffect(() => {
     void loadRecentRepos();
-  }, [loadRecentRepos]);
+    void loadSettings();
+  }, [loadRecentRepos, loadSettings]);
+
+  // In a narrow window the branch index steps aside while the lineage spotlight is open, so the
+  // map keeps a usable width, and comes back when the spotlight closes or the window grows.
+  useEffect(() => {
+    const check = () => {
+      const roomy = window.innerWidth - SIDEBAR_W - SPOTLIGHT_W >= MIN_MAP_W;
+      autoCollapseSidebar(spotlightOpen && !roomy);
+    };
+    check();
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
+  }, [spotlightOpen, autoCollapseSidebar]);
 
   // Panels follow the theme through CSS variables keyed on this attribute (index.css).
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
-  // ⌘B / Ctrl+B collapses the branch index so the map gets the full width.
+  // ⌘B / Ctrl+B collapses the branch index so the map gets the full width. Back and forward
+  // through selected commits: Alt+←/→ everywhere, ⌘[ / ⌘] on macOS, and the mouse's side buttons.
   useEffect(() => {
+    const inField = (t: EventTarget | null) =>
+      t instanceof Element && !!t.closest("input, textarea, select, [contenteditable='true']");
     const onKeyDown = (e: KeyboardEvent) => {
       if (hasModKey(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
         e.preventDefault();
         toggleSidebar();
+        return;
+      }
+      if (inField(e.target)) return;
+      if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
+      const back =
+        (e.altKey && !e.metaKey && !e.ctrlKey && e.key === "ArrowLeft") ||
+        (hasModKey(e) && !e.altKey && e.key === "[");
+      const forward =
+        (e.altKey && !e.metaKey && !e.ctrlKey && e.key === "ArrowRight") ||
+        (hasModKey(e) && !e.altKey && e.key === "]");
+      if (back || forward) {
+        e.preventDefault();
+        void (back ? goBack() : goForward());
+      }
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault();
+        void (e.button === 3 ? goBack() : goForward());
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleSidebar]);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, [toggleSidebar, goBack, goForward, setShortcutsOpen]);
 
   // Listen to live .git watcher events
   useEffect(() => {
@@ -98,9 +158,14 @@ export function App() {
       <Toolbar onOpenRepo={handleOpenRepo} />
 
       {error && (
-        <Banner tone="error" onDismiss={clearError}>
-          {error}
-        </Banner>
+        <ErrorBanner
+          error={error}
+          path={errorPath}
+          isRecent={errorPath !== null && recentRepos.some((r) => r.path === errorPath)}
+          onChooseAnother={() => void handleOpenRepo()}
+          onRemoveRecent={() => errorPath && void removeRecentRepo(errorPath)}
+          onDismiss={clearError}
+        />
       )}
 
       {notice && (
@@ -117,8 +182,52 @@ export function App() {
 
       <CommandPalette />
       <TrunkSettingsModal />
+      <ShortcutsDialog />
+      <Toast />
       {dragPaths && <DropFrame paths={dragPaths} />}
     </div>
+  );
+}
+
+function ErrorBanner({
+  error,
+  path,
+  isRecent,
+  onChooseAnother,
+  onRemoveRecent,
+  onDismiss,
+}: {
+  error: string;
+  path: string | null;
+  isRecent: boolean;
+  onChooseAnother: () => void;
+  onRemoveRecent: () => void;
+  onDismiss: () => void;
+}) {
+  const e = friendlyError(error, path);
+  const action = "h-6 shrink-0 rounded-[4px] px-2 text-[11px] font-medium underline-offset-2 hover:bg-diff-del-ink/10 hover:underline";
+  return (
+    <Banner
+      tone="error"
+      onDismiss={onDismiss}
+      actions={
+        <>
+          {isRecent && (
+            <button type="button" onClick={onRemoveRecent} className={cx(action, FOCUS_RING)}>
+              Remove from recent
+            </button>
+          )}
+          {e.canChooseAnother && (
+            <button type="button" onClick={onChooseAnother} className={cx(action, FOCUS_RING)}>
+              Choose another folder
+            </button>
+          )}
+        </>
+      }
+    >
+      <span>{e.title}</span>
+      {e.detail && <span className="ml-2 font-mono text-[10.5px]">{e.detail}</span>}
+    </Banner>
   );
 }
 
@@ -126,10 +235,12 @@ export function App() {
 function Banner({
   tone,
   onDismiss,
+  actions,
   children,
 }: {
   tone: "error" | "notice";
   onDismiss: () => void;
+  actions?: ReactNode;
   children: ReactNode;
 }) {
   const Icon = tone === "error" ? AlertTriangle : Info;
@@ -145,6 +256,7 @@ function Banner({
     >
       <Icon className={cx("h-3.5 w-3.5 shrink-0", tone === "notice" && "text-ink-muted")} />
       <span className="min-w-0 flex-1">{children}</span>
+      {actions}
       <IconButton label="Dismiss" size="sm" onClick={onDismiss}>
         <X />
       </IconButton>
@@ -159,7 +271,11 @@ function Banner({
 function DropFrame({ paths }: { paths: string[] }) {
   const name = paths[0].replace(/[\\/]+$/, "").split(/[\\/]/).pop() || paths[0];
   return (
-    <div aria-hidden className="pointer-events-none fixed inset-0 z-[60] bg-canvas/55 p-2">
+    <div
+      aria-hidden
+      data-testid="drop-frame"
+      className="pointer-events-none fixed inset-0 z-[60] bg-canvas/55 p-2"
+    >
       <div className="flex h-full w-full items-center justify-center rounded-[8px] border border-dashed border-accent bg-accent/[0.04]">
         <div className="flex items-center gap-2.5 rounded-[6px] border border-hairline-strong bg-elevated px-3.5 py-2.5 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.45)]">
           <FolderOpen className="h-4 w-4 shrink-0 text-accent" />

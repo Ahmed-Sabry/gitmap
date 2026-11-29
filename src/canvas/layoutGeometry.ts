@@ -20,6 +20,11 @@ export interface PositionedBranch {
   rect: WorldRect;
   collapsedCount: number;
   collapsedPillPos: { x: number; y: number } | null;
+  /**
+   * Where the next lane in the same row starts (world x), or Infinity. A short lane's name may
+   * run past its own end up to here instead of being cut to a few letters.
+   */
+  labelLimitX: number;
 }
 
 export interface PositionedCommit {
@@ -151,9 +156,22 @@ export function buildSceneGeometry(
       rect,
       collapsedCount,
       collapsedPillPos,
+      labelLimitX: Infinity,
     };
     branches.push(pb);
     branchById.set(branch.id, pb);
+  }
+
+  // Lanes sharing a row, left to right: each one's name may extend up to the next one.
+  const rows = new Map<number, PositionedBranch[]>();
+  for (const pb of branches) {
+    const row = rows.get(pb.rect.y);
+    if (row) row.push(pb);
+    else rows.set(pb.rect.y, [pb]);
+  }
+  for (const row of rows.values()) {
+    row.sort((a, b) => a.rect.x - b.rect.x);
+    for (let i = 0; i + 1 < row.length; i++) row[i].labelLimitX = row[i + 1].rect.x;
   }
 
   const edges = graph.edges.filter((e) => {

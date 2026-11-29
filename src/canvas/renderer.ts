@@ -3,7 +3,12 @@ import { drawCommits } from "./layers/commits";
 import { drawConnectors } from "./layers/connectors";
 import { drawGrid } from "./layers/grid";
 import { drawMinimap } from "./layers/minimap";
-import { buildSpotlight, resolveTheme, type LayerContext } from "./layers/shared";
+import {
+  buildSpotlight,
+  resolveTheme,
+  type LaneLabel,
+  type LayerContext,
+} from "./layers/shared";
 import { drawLaneHeaders, drawSwimlanes } from "./layers/swimlanes";
 import { drawTimeGuides, drawTimeRuler, layoutRuler } from "./layers/timeRuler";
 import {
@@ -25,6 +30,8 @@ export interface RenderOptions {
    * is set; the canvas animates it (and keeps the outgoing lineage) for smooth transitions.
    */
   spotlightProgress?: number;
+  /** Collects the lane names drawn this frame (e2e tests). */
+  labelSink?: LaneLabel[];
 }
 
 /**
@@ -66,6 +73,7 @@ export function renderScene(
     scene,
     spotlight: buildSpotlight(opts.lineage, opts.spotlightProgress ?? (opts.lineage ? 1 : 0)),
     px: 1 / vp.zoom,
+    labelSink: opts.labelSink,
   };
 
   drawGrid(lc);

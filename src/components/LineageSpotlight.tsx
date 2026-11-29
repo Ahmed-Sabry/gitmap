@@ -1,4 +1,4 @@
-import { ChevronRight, X } from "lucide-react";
+import { ChevronRight, Copy, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { useGitMapStore } from "../store/useGitMapStore";
 import type { ChangedFile, CommitDetails, FileDiff, LineageInfo } from "../types/gitmap";
@@ -6,6 +6,7 @@ import { reflowMessage } from "./commitMessage";
 import { formatDate, LineageRail } from "./LineageRail";
 import { IconButton } from "./ui/IconButton";
 import { Kbd } from "./ui/Kbd";
+import { Popover } from "./ui/Popover";
 import { StatusBadge } from "./ui/StatusBadge";
 import { cx, FOCUS_RING } from "./ui/styles";
 
@@ -34,6 +35,7 @@ export function LineageSpotlight() {
   const focusOnCommit = useGitMapStore((s) => s.focusOnCommit);
   const selectCommit = useGitMapStore((s) => s.selectCommit);
   const loadFileDiff = useGitMapStore((s) => s.loadFileDiff);
+  const copy = useGitMapStore((s) => s.copy);
 
   // Keyed by `${sha}:${path}` so an expanded file never carries over to another commit.
   const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>({});
@@ -88,11 +90,21 @@ export function LineageSpotlight() {
             <div className="flex items-center gap-2">
               <span className={SECTION_LABEL}>Lineage</span>
               {selectedCommitSha && (
-                <span className="rounded-[4px] border border-accent/30 bg-accent/10 px-1.5 font-mono text-[10.5px] leading-4 text-accent">
+                <button
+                  type="button"
+                  data-testid="spotlight-sha"
+                  onClick={() => void copy(selectedCommitSha, "SHA")}
+                  title="Copy the full SHA"
+                  aria-label={`Copy SHA ${selectedCommitSha.slice(0, 7)}`}
+                  className={cx(
+                    "rounded-[4px] border border-accent/30 bg-accent/10 px-1.5 font-mono text-[10.5px] leading-4 text-accent transition-colors hover:bg-accent/20",
+                    FOCUS_RING,
+                  )}
+                >
                   {shown && !loading && shown.details
                     ? shown.details.short_sha
                     : selectedCommitSha.slice(0, 7)}
-                </span>
+                </button>
               )}
             </div>
             <h2 className="mt-1.5 text-[13.5px] leading-snug font-semibold text-ink">
@@ -112,6 +124,13 @@ export function LineageSpotlight() {
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            {shown?.details && !loading && (
+              <CopyMenu
+                sha={shown.details.sha}
+                message={[shown.details.summary, shown.details.body].filter(Boolean).join("\n\n")}
+                branch={shown.lineage.created_in.branch_name}
+              />
+            )}
             <Kbd>Esc</Kbd>
             <IconButton label="Close lineage spotlight" size="sm" onClick={() => void selectCommit(null)}>
               <X />
@@ -297,5 +316,49 @@ function DiffView({ diff }: { diff: FileDiff | undefined }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** "Copy…" in the spotlight header: the commit's SHA, its message or its branch's name. */
+function CopyMenu({ sha, message, branch }: { sha: string; message: string; branch: string }) {
+  const copy = useGitMapStore((s) => s.copy);
+  const items: [string, string, string][] = [
+    ["Copy SHA", sha, "SHA"],
+    ["Copy message", message, "commit message"],
+    ["Copy branch name", branch, "branch name"],
+  ];
+  return (
+    <Popover
+      label="Copy"
+      align="end"
+      panelClassName="w-48 p-1"
+      trigger={(props) => (
+        <IconButton {...props} label="Copy…" size="sm">
+          <Copy />
+        </IconButton>
+      )}
+    >
+      {(close) => (
+        <div role="menu" aria-label="Copy">
+          {items.map(([label, text, what]) => (
+            <button
+              key={label}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                close();
+                void copy(text, what);
+              }}
+              className={cx(
+                "flex w-full items-center rounded-[4px] px-2 py-1.5 text-left text-[12px] text-ink hover:bg-hover",
+                FOCUS_RING,
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </Popover>
   );
 }

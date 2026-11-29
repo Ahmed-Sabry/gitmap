@@ -271,7 +271,15 @@ export function LineageRail({ lineage, statusOf, onLocate }: LineageRailProps) {
                 </div>
               </>
             ) : (
-              <div className="text-[12.5px] text-ink-secondary">Merged</div>
+              <div className="text-[12.5px] text-ink-secondary">
+                {branch.status === "Trunk"
+                  ? dest.downstream_reach.length > 0
+                    ? "Stays on the trunk; later carried into the lanes below"
+                    : "On the trunk itself"
+                  : dest.downstream_reach.length > 0
+                    ? "No direct merge; reached the lanes below through later merges"
+                    : "Merged, but the merge is outside this time window"}
+              </div>
             )}
             {dest.downstream_reach.length === 0 && <Tags tags={dest.containing_tags} />}
           </Station>

@@ -29,6 +29,17 @@ export interface LayerContext {
   spotlight: Spotlight;
   /** One screen pixel in world units — for hairlines that stay 1px at any zoom. */
   px: number;
+  /** When set, every lane name drawn is recorded here (world coordinates), for tests. */
+  labelSink?: LaneLabel[];
+}
+
+export interface LaneLabel {
+  branchId: string;
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 const DIMMED_ALPHA = 0.18;

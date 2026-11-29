@@ -1,4 +1,5 @@
-import { Map as MapIcon, Maximize2, Minus, Plus } from "lucide-react";
+import { Keyboard, Map as MapIcon, Maximize2, Minus, Plus } from "lucide-react";
+import { useGitMapStore } from "../store/useGitMapStore";
 import type { ReactNode } from "react";
 import { IconButton } from "./ui/IconButton";
 import { Kbd } from "./ui/Kbd";
@@ -81,7 +82,17 @@ export function CanvasHud({
       >
         <Legend />
       </Popover>
+      <ShortcutsButton />
     </div>
+  );
+}
+
+function ShortcutsButton() {
+  const setOpen = useGitMapStore((s) => s.setShortcutsOpen);
+  return (
+    <IconButton label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setOpen(true)}>
+      <Keyboard />
+    </IconButton>
   );
 }
 

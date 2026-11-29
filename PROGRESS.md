@@ -27,6 +27,9 @@ Tracks Phase 1 (MVP) implementation status against [git_branch_lineage_visualize
 - **Stable ids & live reload:** branch/edge ids derive from commit SHAs (`ghost:<sha>`, `edge:<merge>:<p2>`), so they survive reloads; the watcher skips reloads when no ref moved and rebuilds outside the engine lock.
 - **CI & Tests (`.github/workflows/ci.yml`, `src-tauri/tests/`, `src/canvas/__tests__/`, `src/types/__tests__/`):** GitHub Actions workflow for macOS and Windows, deterministic Git fixture builder, Rust unit tests, 21 Rust integration tests (including read-only `.git` verification), a `proptest` invariant suite over 300 random in-memory DAGs (ownership, lane shape, edges, layout, lineage, payload indices), and Vitest unit tests for the canvas and graph decoder.
 
+- **UI/UX polish (from the UI audit):** a repository opens on the whole map with nothing selected (a history too long to fit readably opens on its newest commits at 60%, and the view adapts while panels slide until the user moves it); lane names pin to the left edge, run past short lanes up to the next lane in their row, and stay drawn at minimum zoom; a hover card for commits and lanes; a focusable map (Tab, arrows from the middle of the view, Home/End, a live region announcing the selection); right-click / Shift+F10 actions (copy SHA, summary, branch name; fit lane; go to fork / merge); copy controls in the spotlight with a toast; back/forward through selections (toolbar, Alt+←/→, ⌘[ / ⌘], mouse side buttons); a `?` shortcuts overlay; readable open errors with "Choose another folder" / "Remove from recent"; removable recent repositories; per-repository memory of time window, filters and view, plus theme (following the system until chosen) and branch index; staged loading progress; the branch index stepping aside in small windows while the spotlight is open; pointer events (touch and pen pan, pinch zoom, drags past the map edge); WCAG AA contrast for muted text and light-theme signals.
+- **Browser UI tests (`e2e/`, `playwright.config.ts`, `src/e2e/`, `src-tauri/examples/e2e_server.rs`):** Playwright drives the UI from `vite --mode e2e`, where a stand-in for the Tauri runtime forwards commands to the real engine over deterministic fixture repositories (`showcase`, `many-branches`, `live`). `e2e/interactions.ts` lists every interaction (55) and `npm run e2e:coverage` fails if one has no tagged test; axe-core checks every screen and overlay in both themes; reference screenshots cover the map. The `ui-e2e` CI job runs it all in Chromium and WebKit on Linux.
+
 ## Still Not Done
 
 ### Testing & Benchmarks
@@ -35,10 +38,10 @@ Tracks Phase 1 (MVP) implementation status against [git_branch_lineage_visualize
 - `eslint` / `prettier` configuration.
 
 ### Performance & IPC Optimizations
-- `load-progress` events and an explicit 200k+ commit windowing prompt.
+- Engine-side `load-progress` events (commit counts while walking history; the UI shows stages and elapsed time today) and an explicit 200k+ commit windowing prompt.
 - Columnar binary `tauri::ipc::Response` for `get_graph`: not needed yet. On git/git the JSON path (build + serialize ~0.1 s, transfer + `JSON.parse` ~0.1–0.2 s) is a small share of the total; revisit above 200k commits.
 - Incremental arena appends in `watcher.rs` instead of a full reload when refs do move.
 - `spatialIndex.ts` grid for O(1) canvas hit-testing.
 
 ### UI & Release Polish
-- Apple Developer ID notarization, Windows Authenticode signing, and `tauri-action` release workflow.
+- Apple Developer ID notarization and Windows Authenticode signing (the `tauri-action` release workflow exists; signing needs the certificates as secrets).
