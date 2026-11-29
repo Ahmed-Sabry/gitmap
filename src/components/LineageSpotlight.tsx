@@ -34,6 +34,11 @@ function statusBadge(status: BranchStatus): { label: string; cls: string } {
         label: "Deleted / Reconstructed",
         cls: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
       };
+    case "Pulled":
+      return {
+        label: "Pulled from upstream",
+        cls: "bg-sky-500/15 text-sky-300 border-sky-500/30",
+      };
     case "Stale":
       return { label: "Stale", cls: "bg-slate-500/15 text-slate-400 border-slate-600/40" };
   }

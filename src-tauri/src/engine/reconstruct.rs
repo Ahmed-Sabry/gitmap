@@ -83,6 +83,10 @@ struct GhostBuilder {
 /// or as the remote-tracking twin of one of its refs (`origin/main` for `main`).
 fn names_container(name: &str, container: &InternalContainer, remote_refs: &HashSet<String>) -> bool {
     container.display_name == name
+        // A pull made inside an already-pulled clone (teammate pulled, then pushed; we pulled)
+        // still syncs the same branch.
+        || (container.status == BranchStatus::Pulled
+            && container.display_name.strip_suffix(" (pulled)") == Some(name))
         || container.refs.iter().any(|r| {
             r == name
                 || (remote_refs.contains(r)
@@ -199,8 +203,13 @@ impl GhostBuilder {
 
         // "Merge branch 'main' of github.com:org/repo" into main: the P2 side is the same
         // branch's remote work, not a separate (deleted) branch.
+        // "Merge remote-tracking branch 'origin/dev' into dev" names the same branch on both
+        // sides, so it is a pull even when the lane it landed on carries another name (e.g. a
+        // contributor's `dev` that later became PR #219).
         let same_branch = recovered.source == NameSource::MergeMessage
-            && names_container(&recovered.name, &containers[c_idx], &self.remote_refs);
+            && (names_container(&recovered.name, &containers[c_idx], &self.remote_refs)
+                || (recovered.from_remote
+                    && recovered.target_hint.as_deref() == Some(recovered.name.as_str())));
         let display_name = if same_branch {
             format!("{} (pulled)", recovered.name)
         } else {
@@ -237,7 +246,11 @@ impl GhostBuilder {
             id: format!("ghost:{}", arena.commits[pk_idx as usize].sha),
             display_name,
             kind: BranchKind::Ghost,
-            status: BranchStatus::MergedAndDeleted,
+            status: if same_branch {
+                BranchStatus::Pulled
+            } else {
+                BranchStatus::MergedAndDeleted
+            },
             name_source: recovered.source,
             refs: Vec::new(),
             pr_number: recovered.pr_number,

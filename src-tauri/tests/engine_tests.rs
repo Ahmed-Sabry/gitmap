@@ -640,6 +640,8 @@ fn git_pull_merge_is_a_sync_of_the_same_branch_not_a_new_branch() {
     // Simulate a teammate's pushed commit (the "remote" side of a pull)...
     repo.branch("remote-side");
     let r1 = repo.commit_file("r.txt", "1\n", "teammate work");
+    // A PR squash-merged on the host lands on the remote side too.
+    let r2 = repo.commit_file("s.txt", "1\n", "Fix typos in docs (#42)");
     // ...and local work on main, then a non-rebase `git pull`.
     repo.checkout("main");
     repo.commit_file("l.txt", "1\n", "local work");
@@ -658,12 +660,97 @@ fn git_pull_merge_is_a_sync_of_the_same_branch_not_a_new_branch() {
         .iter()
         .find(|b| b.display_name == "main (pulled)")
         .expect("pulled lane");
-    assert_eq!(payload.branch_commit_shas(pulled), vec![r1]);
+    assert_eq!(payload.branch_commit_shas(pulled), vec![r1, r2.clone()]);
+    assert_eq!(
+        pulled.status,
+        BranchStatus::Pulled,
+        "the upstream side of a pull is not a deleted branch"
+    );
+    let squash = payload.commits.iter().find(|c| c.sha == r2).unwrap();
+    assert_eq!(
+        squash.merge_type,
+        MergeType::SquashInferred,
+        "squash-merged PRs on the pulled side still count as squashes"
+    );
 
     let merge_node = payload.commits.iter().find(|c| c.sha == pull).unwrap();
     assert_eq!(merge_node.merge_type, MergeType::SyncBackMerge);
     let edge = payload.edges.iter().find(|e| payload.edge_merge_sha(e) == pull).unwrap();
     assert_eq!(edge.merge_type, MergeType::SyncBackMerge);
+}
+
+#[test]
+fn pull_nested_inside_a_pulled_clone_is_still_a_pull() {
+    let mut repo = FixtureRepo::new();
+    repo.commit_file("a.txt", "1\n", "init");
+    // Upstream gains a squash-merged PR...
+    repo.branch("upstream");
+    let u1 = repo.commit_file("u.txt", "1\n", "Add docs (#7)");
+    // ...a teammate with local work pulls it and pushes...
+    repo.checkout("main");
+    repo.branch("teammate");
+    repo.commit_file("t.txt", "1\n", "teammate work");
+    repo.merge_no_ff("upstream", "Merge branch 'main' of github.com:org/repo");
+    // ...and we pull the teammate's push into our own local work.
+    repo.checkout("main");
+    repo.commit_file("l.txt", "1\n", "local work");
+    repo.merge_no_ff("teammate", "Merge branch 'main' of github.com:org/repo");
+    repo.delete_branch("upstream");
+    repo.delete_branch("teammate");
+
+    let engine = RepoEngine::open("test".into(), &repo.path_str(), None, None).unwrap();
+    let payload = engine.build_graph_payload(&TimeWindow::All);
+
+    let u1_node = payload.commits.iter().find(|c| c.sha == u1).unwrap();
+    let lane = payload
+        .branches
+        .iter()
+        .find(|b| payload.branch_commit_shas(b).contains(&u1))
+        .unwrap();
+    assert_eq!(lane.display_name, "main (pulled)");
+    assert_eq!(lane.status, BranchStatus::Pulled);
+    assert_eq!(u1_node.merge_type, MergeType::SquashInferred);
+}
+
+#[test]
+fn pull_named_by_message_on_a_differently_named_lane_is_a_pull() {
+    let mut repo = FixtureRepo::new();
+    repo.commit_file("a.txt", "1\n", "init");
+    repo.branch("upstream");
+    let u1 = repo.commit_file("u.txt", "1\n", "Add docs (#7)");
+    // A contributor's fork branch pulls upstream `dev`, then is merged as a PR.
+    repo.checkout("main");
+    repo.branch("contrib");
+    repo.commit_file("c.txt", "1\n", "contributor work");
+    repo.merge_no_ff("upstream", "Merge branch 'dev' of https://github.com/org/repo into dev");
+    // An unrelated remote-tracking merge of a *different* branch stays a normal merge.
+    repo.branch("feature");
+    let f1 = repo.commit_file("f.txt", "1\n", "feature work");
+    repo.checkout("contrib");
+    repo.commit_file("c2.txt", "1\n", "more contributor work");
+    repo.merge_no_ff("feature", "Merge remote-tracking branch 'origin/feature' into dev");
+    repo.checkout("main");
+    repo.merge_no_ff("contrib", "Merge pull request #5 from someone/dev");
+    for b in ["upstream", "contrib", "feature"] {
+        repo.delete_branch(b);
+    }
+
+    let engine = RepoEngine::open("test".into(), &repo.path_str(), None, None).unwrap();
+    let payload = engine.build_graph_payload(&TimeWindow::All);
+    let lane_of = |sha: &String| {
+        payload
+            .branches
+            .iter()
+            .find(|b| payload.branch_commit_shas(b).contains(sha))
+            .unwrap()
+    };
+
+    let pulled = lane_of(&u1);
+    assert_eq!(pulled.display_name, "dev (pulled)");
+    assert_eq!(pulled.status, BranchStatus::Pulled);
+    let feature = lane_of(&f1);
+    assert_eq!(feature.display_name, "feature");
+    assert_eq!(feature.status, BranchStatus::MergedAndDeleted);
 }
 
 #[test]

@@ -19,6 +19,7 @@ export function BranchSidebar() {
   const reconstructed = branches.filter(
     (b) => b.status === "MergedAndDeleted" || b.status === "Merged",
   );
+  const pulled = branches.filter((b) => b.status === "Pulled");
   const active = branches.filter(
     (b) => b.status === "Active" || b.status === "Stale",
   );
@@ -115,6 +116,7 @@ export function BranchSidebar() {
             {renderGroup("Trunk", trunks, "bg-indigo-400")}
             {renderGroup("Reconstructed / Merged", reconstructed, "bg-emerald-400")}
             {renderGroup("Active / Open", active, "bg-amber-400")}
+            {renderGroup("Pulled from upstream", pulled, "bg-sky-400")}
           </>
         )}
       </div>

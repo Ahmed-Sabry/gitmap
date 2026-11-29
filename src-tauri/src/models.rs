@@ -7,6 +7,9 @@ pub enum BranchStatus {
     Active,
     Merged,
     MergedAndDeleted,
+    /// The upstream side of a non-rebase `git pull` merge: the same branch's remote commits,
+    /// not a separate branch that was deleted.
+    Pulled,
     Stale,
 }
 

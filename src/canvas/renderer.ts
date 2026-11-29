@@ -96,6 +96,7 @@ function branchColors(status: BranchStatus, p: ThemePalette) {
       return { fill: p.trunkFill, stroke: p.trunkStroke, text: p.trunkText };
     case "Merged":
     case "MergedAndDeleted":
+    case "Pulled":
       return { fill: p.mergedFill, stroke: p.mergedStroke, text: p.mergedText };
     case "Active":
       return { fill: p.activeFill, stroke: p.activeStroke, text: p.activeText };
