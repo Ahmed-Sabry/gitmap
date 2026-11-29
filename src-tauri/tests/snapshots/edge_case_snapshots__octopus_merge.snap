@@ -1,0 +1,34 @@
+---
+source: tests/edge_case_snapshots.rs
+expression: "summarize(&engine, &[\"topic/c work\"])"
+---
+5 commits, 4 lanes
+
+lanes:
+  main [Trunk/Trunk, named by Ref] refs=["main"]
+    commits: "init", "Merge branches 'topic/a', 'topic/b' and 'topic/c'"
+  topic/a [Ghost/MergedAndDeleted, named by MergeMessage]
+    commits: "topic/a work"
+    forks from: main at "init"
+    merged into: main via "Merge branches 'topic/a', 'topic/b' and 'topic/c'"
+  topic/b [Ghost/MergedAndDeleted, named by MergeMessage]
+    commits: "topic/b work"
+    forks from: main at "init"
+    merged into: main via "Merge branches 'topic/a', 'topic/b' and 'topic/c'"
+  topic/c [Ghost/MergedAndDeleted, named by MergeMessage]
+    commits: "topic/c work"
+    forks from: main at "init"
+    merged into: main via "Merge branches 'topic/a', 'topic/b' and 'topic/c'"
+
+edges:
+  topic/a -> main ForwardMerge via "Merge branches 'topic/a', 'topic/b' and 'topic/c'"
+  topic/b -> main ForwardMerge via "Merge branches 'topic/a', 'topic/b' and 'topic/c'"
+  topic/c -> main ForwardMerge via "Merge branches 'topic/a', 'topic/b' and 'topic/c'"
+
+merge commits:
+  "Merge branches 'topic/a', 'topic/b' and 'topic/c'" ForwardMerge parents: "init", "topic/a work", "topic/b work", "topic/c work"
+
+lineage of "topic/c work":
+  taken from: main at "init"
+  created in: topic/c (Ghost/MergedAndDeleted, commit 1 of 1)
+  merged into: main via "Merge branches 'topic/a', 'topic/b' and 'topic/c'"
