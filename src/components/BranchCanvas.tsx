@@ -25,6 +25,7 @@ import { useGitMapStore } from "../store/useGitMapStore";
 import { CanvasHud } from "./CanvasHud";
 import { EmptyState } from "./EmptyState";
 import { formatDate } from "./LineageRail";
+import { MapContextMenu, type MenuItem } from "./MapContextMenu";
 import { MapHoverCard, type HoverTarget } from "./MapHoverCard";
 import { branchStatusLabel } from "./ui/StatusBadge";
 import { FONT_MONO, FONT_SANS } from "../theme/canvasTheme";
@@ -73,6 +74,9 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   const setZoomPercent = useGitMapStore((s) => s.setZoomPercent);
   const selectCommit = useGitMapStore((s) => s.selectCommit);
   const toggleBranchExpanded = useGitMapStore((s) => s.toggleBranchExpanded);
+  const copy = useGitMapStore((s) => s.copy);
+  const focusOnCommit = useGitMapStore((s) => s.focusOnCommit);
+  const focusNonce = useGitMapStore((s) => s.focusNonce);
   const focusCommitSha = useGitMapStore((s) => s.focusCommitSha);
   const focusBranchId = useGitMapStore((s) => s.focusBranchId);
   const fitRequestNonce = useGitMapStore((s) => s.fitRequestNonce);
@@ -89,6 +93,9 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   const [hoveredBranchId, setHoveredBranchId] = useState<string | null>(null);
   // Where the mouse rests on the map (canvas coordinates), for the hover card.
   const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<
+    { x: number; y: number; sha: string | null; branchId: string } | null
+  >(null);
   const [isDragging, setIsDragging] = useState(false);
   const [minimapDrag, setMinimapDrag] = useState(false);
   const spotlight = useSpotlightTransition(lineage);
@@ -225,7 +232,9 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     if (!pc) return;
     autoViewRef.current = false;
     setVp((prev) => centerOnWorldPoint(prev, pc.x, pc.y, size.width, size.height));
-  }, [focusCommitSha, scene.commitBySha, size.width, size.height]);
+    // Only when asked (focusNonce), not when the scene or size changes later.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusCommitSha, focusNonce]);
 
   // Fit focused branch
   useEffect(() => {
@@ -529,16 +538,68 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     void selectCommit(null);
   };
 
+  const fitLane = (branchId: string) => {
+    const pb = scene.branchById.get(branchId);
+    if (!pb) return;
+    autoViewRef.current = false;
+    const fitted = fitRectInViewport(pb.rect, size.width, size.height, 84);
+    setVp(fitted);
+    setZoomPercent(fitted.zoom * 100);
+  };
+
+  const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const world = screenToWorld(vp, sx, sy);
+    const hitC = hitTestCommit(scene, world.x, world.y, 16 / vp.zoom);
+    const branchId = hitC?.commit.owning_branch_id ?? hitTestBranch(scene, world.x, world.y)?.branch.id;
+    if (!branchId) {
+      setMenu(null);
+      return;
+    }
+    setHoverPoint(null);
+    setMenu({ x: sx, y: sy, sha: hitC?.commit.sha ?? null, branchId });
+  };
+
+  const closeMenu = useCallback(() => {
+    setMenu(null);
+    canvasRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const menuItems = (() => {
+    if (!menu) return [];
+    const branch = scene.branchById.get(menu.branchId)?.branch;
+    const commit = menu.sha ? scene.commitBySha.get(menu.sha)?.commit : undefined;
+    const items: MenuItem[] = [];
+    if (commit) {
+      items.push(
+        { label: "Show lineage", onSelect: () => void selectCommit(commit.sha) },
+        { label: "Copy SHA", onSelect: () => void copy(commit.sha, "SHA") },
+        { label: "Copy summary", onSelect: () => void copy(commit.summary, "commit summary") },
+      );
+    }
+    if (branch) {
+      items.push({ label: "Copy branch name", onSelect: () => void copy(branch.display_name, "branch name") });
+      items.push({ label: "Fit this lane", hint: "double-click", onSelect: () => fitLane(branch.id) });
+      if (branch.fork_commit_sha) {
+        const fork = branch.fork_commit_sha;
+        items.push({ label: "Go to fork point", hint: "↑", onSelect: () => void focusOnCommit(fork) });
+      }
+      if (branch.direct_merge_commit_sha) {
+        const merge = branch.direct_merge_commit_sha;
+        items.push({ label: "Go to merge", hint: "↓", onSelect: () => void focusOnCommit(merge) });
+      }
+    }
+    return items;
+  })();
+
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const world = screenToWorld(vp, e.clientX - rect.left, e.clientY - rect.top);
     const hitB = hitTestBranch(scene, world.x, world.y);
-    if (hitB) {
-      autoViewRef.current = false;
-      const fitted = fitRectInViewport(hitB.rect, size.width, size.height, 84);
-      setVp(fitted);
-      setZoomPercent(fitted.zoom * 100);
-    }
+    if (hitB) fitLane(hitB.branch.id);
   };
 
   // Minimap: press to jump, drag to pan. Grabbing inside the reticle keeps the grab offset so
@@ -743,6 +804,16 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
           setHoverPoint(null);
         }}
         onDoubleClick={handleDoubleClick}
+        onContextMenu={handleContextMenu}
+        onKeyDown={(e) => {
+          // Shift+F10 or the context-menu key: the menu for the selected commit.
+          if (!(e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) || !selectedCommitSha) return;
+          const pc = scene.commitBySha.get(selectedCommitSha);
+          if (!pc) return;
+          e.preventDefault();
+          const p = worldToScreen(vp, pc.x, pc.y);
+          setMenu({ x: p.x, y: p.y, sha: pc.commit.sha, branchId: pc.commit.owning_branch_id });
+        }}
         tabIndex={0}
         role="application"
         aria-roledescription="branch map"
@@ -766,7 +837,19 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
         {announcement}
       </div>
 
-      {hoverTarget && hoverAnchor && (
+      {menu && menuItems.length > 0 && (
+        <MapContextMenu
+          label={menu.sha ? "Commit actions" : "Lane actions"}
+          items={menuItems}
+          x={menu.x}
+          y={menu.y}
+          boundsWidth={size.width}
+          boundsHeight={size.height}
+          onClose={closeMenu}
+        />
+      )}
+
+      {hoverTarget && hoverAnchor && !menu && (
         <MapHoverCard
           target={hoverTarget}
           x={hoverAnchor.x}

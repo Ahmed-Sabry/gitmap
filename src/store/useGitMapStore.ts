@@ -15,6 +15,7 @@ import type {
   WireGraphPayload,
 } from "../types/gitmap";
 import { decodeGraph } from "../types/decodeGraph";
+import { copyText } from "../clipboard";
 import { chooseInitialWindow } from "./initialWindow";
 
 /** Fetches the compact graph payload and expands it into the UI's SHA-keyed view. */
@@ -26,6 +27,8 @@ async function fetchGraph(args: {
 }
 
 const STORE_FILE = "gitmap-settings.json";
+/** Selections remembered for back/forward. */
+const HISTORY_LIMIT = 100;
 
 async function readRecentRepos(): Promise<RecentRepo[]> {
   try {
@@ -105,12 +108,15 @@ interface GitMapState {
   filters: DeclutterFilters;
   zoomPercent: number;
   focusCommitSha: string | null;
+  /** Bumped by every focusOnCommit, so focusing the same commit again still moves the map. */
+  focusNonce: number;
   focusBranchId: string | null;
   fitRequestNonce: number;
   searchQuery: string;
   searchHits: SearchHit[];
   isPaletteOpen: boolean;
   isTrunkSettingsOpen: boolean;
+  isShortcutsOpen: boolean;
   /** The branch index rail on the left; collapsed with ⌘B to give the map the full width. */
   isSidebarOpen: boolean;
   theme: "dark" | "light";
@@ -118,13 +124,20 @@ interface GitMapState {
   error: string | null;
   /** The folder whose opening produced `error`, so the banner can offer what to do next. */
   errorPath: string | null;
+  /** A brief confirmation, e.g. "Copied SHA"; the toast clears itself. */
+  toast: { id: number; text: string } | null;
 
   loadRecentRepos: () => Promise<void>;
   removeRecentRepo: (path: string) => Promise<void>;
   openRepository: (path: string) => Promise<void>;
   refreshCurrentRepo: () => Promise<void>;
   setTimeWindow: (window: TimeWindow) => Promise<void>;
-  selectCommit: (sha: string | null) => Promise<void>;
+  selectCommit: (sha: string | null, opts?: { fromHistory?: boolean }) => Promise<void>;
+  /** Commits selected so far, for back/forward; `historyIndex` is the current one. */
+  history: string[];
+  historyIndex: number;
+  goBack: () => Promise<void>;
+  goForward: () => Promise<void>;
   selectBranch: (branchId: string | null) => Promise<void>;
   focusOnCommit: (sha: string) => Promise<void>;
   focusOnBranch: (branchId: string) => void;
@@ -135,11 +148,16 @@ interface GitMapState {
   setSearchQuery: (q: string) => Promise<void>;
   setPaletteOpen: (open: boolean) => void;
   setTrunkSettingsOpen: (open: boolean) => void;
+  setShortcutsOpen: (open: boolean) => void;
   setTrunkPatterns: (patterns: string[]) => Promise<void>;
   loadFileDiff: (sha: string, path: string) => Promise<void>;
   toggleTheme: () => void;
   toggleSidebar: () => void;
   clearError: () => void;
+  /** Copies text and confirms it with a toast naming `what` was copied. */
+  copy: (text: string, what: string) => Promise<void>;
+  showToast: (text: string) => void;
+  dismissToast: (id: number) => void;
   clearNotice: () => void;
 }
 
@@ -164,17 +182,22 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   },
   zoomPercent: 100,
   focusCommitSha: null,
+  focusNonce: 0,
+  history: [],
+  historyIndex: -1,
   focusBranchId: null,
   fitRequestNonce: 0,
   searchQuery: "",
   searchHits: [],
   isPaletteOpen: false,
   isTrunkSettingsOpen: false,
+  isShortcutsOpen: false,
   isSidebarOpen: true,
   theme: "dark",
   loading: false,
   error: null,
   errorPath: null,
+  toast: null,
 
   loadRecentRepos: async () => {
     const recents = await readRecentRepos();
@@ -220,6 +243,8 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
         recentRepos: recents,
         selectedCommitSha: null,
         selectedBranchId: null,
+        history: [],
+        historyIndex: -1,
         lineage: null,
         commitDetails: null,
         changedFiles: [],
@@ -282,7 +307,7 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
     }
   },
 
-  selectCommit: async (sha: string | null) => {
+  selectCommit: async (sha: string | null, opts?: { fromHistory?: boolean }) => {
     if (!sha) {
       set({
         selectedCommitSha: null,
@@ -293,8 +318,12 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
       });
       return;
     }
-    const { summary, graph } = get();
+    const { summary, graph, history, historyIndex } = get();
     const node = graph?.commits.find((c) => c.sha === sha);
+    if (!opts?.fromHistory && history[historyIndex] !== sha) {
+      const next = [...history.slice(0, historyIndex + 1), sha].slice(-HISTORY_LIMIT);
+      set({ history: next, historyIndex: next.length - 1 });
+    }
     set({
       selectedCommitSha: sha,
       selectedBranchId: node?.owning_branch_id ?? get().selectedBranchId,
@@ -333,8 +362,31 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
     }
   },
 
+  goBack: async () => {
+    const { history, historyIndex, graph } = get();
+    // Skip commits the current time window no longer shows.
+    for (let i = historyIndex - 1; i >= 0; i--) {
+      if (graph?.commits.some((c) => c.sha === history[i])) {
+        set({ historyIndex: i, focusCommitSha: history[i], focusNonce: get().focusNonce + 1 });
+        await get().selectCommit(history[i], { fromHistory: true });
+        return;
+      }
+    }
+  },
+
+  goForward: async () => {
+    const { history, historyIndex, graph } = get();
+    for (let i = historyIndex + 1; i < history.length; i++) {
+      if (graph?.commits.some((c) => c.sha === history[i])) {
+        set({ historyIndex: i, focusCommitSha: history[i], focusNonce: get().focusNonce + 1 });
+        await get().selectCommit(history[i], { fromHistory: true });
+        return;
+      }
+    }
+  },
+
   focusOnCommit: async (sha: string) => {
-    set({ focusCommitSha: sha });
+    set({ focusCommitSha: sha, focusNonce: get().focusNonce + 1 });
     await get().selectCommit(sha);
   },
 
@@ -394,6 +446,7 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
 
   setPaletteOpen: (open: boolean) => set({ isPaletteOpen: open }),
   setTrunkSettingsOpen: (open: boolean) => set({ isTrunkSettingsOpen: open }),
+  setShortcutsOpen: (open: boolean) => set({ isShortcutsOpen: open }),
 
   setTrunkPatterns: async (patterns: string[]) => {
     const { summary, timeWindow } = get();
@@ -453,6 +506,15 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   toggleSidebar: () => set({ isSidebarOpen: !get().isSidebarOpen }),
 
   clearError: () => set({ error: null, errorPath: null }),
+
+  copy: async (text: string, what: string) => {
+    const ok = await copyText(text);
+    get().showToast(ok ? `Copied ${what}` : `Couldn’t copy the ${what}`);
+  },
+  showToast: (text: string) => set({ toast: { id: (get().toast?.id ?? 0) + 1, text } }),
+  dismissToast: (id: number) => {
+    if (get().toast?.id === id) set({ toast: null });
+  },
   clearNotice: () => set({ notice: null }),
 }));
 

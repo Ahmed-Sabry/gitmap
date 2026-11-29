@@ -1,5 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  ArrowLeft,
+  ArrowRight,
   ChevronDown,
   FolderOpen,
   Moon,
@@ -10,7 +12,7 @@ import {
   Sun,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { HAS_OVERLAY_TITLEBAR, MOD_KEY } from "../platform";
+import { HAS_OVERLAY_TITLEBAR, IS_MAC, MOD_KEY } from "../platform";
 import { useGitMapStore } from "../store/useGitMapStore";
 import type { DeclutterFilters, TimeWindow } from "../types/gitmap";
 import { DateRangePicker } from "./DateRangePicker";
@@ -117,6 +119,7 @@ export function Toolbar({ onOpenRepo }: ToolbarProps) {
         </IconButton>
         <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-hairline-strong" />
         <RepoSwitcher onOpenRepo={onOpenRepo} />
+        {summary && <HistoryButtons />}
         {summary && (
           <IconButton
             label="Trunk branch patterns"
@@ -159,6 +162,34 @@ export function Toolbar({ onOpenRepo }: ToolbarProps) {
         </IconButton>
       </div>
     </header>
+  );
+}
+
+/** Back and forward through selected commits, like a browser. */
+function HistoryButtons() {
+  const canBack = useGitMapStore((s) => s.historyIndex > 0);
+  const canForward = useGitMapStore((s) => s.historyIndex < s.history.length - 1);
+  const goBack = useGitMapStore((s) => s.goBack);
+  const goForward = useGitMapStore((s) => s.goForward);
+  return (
+    <>
+      <IconButton
+        label="Back"
+        title={`Back (${IS_MAC ? "⌘[" : "Alt+←"})`}
+        disabled={!canBack}
+        onClick={() => void goBack()}
+      >
+        <ArrowLeft />
+      </IconButton>
+      <IconButton
+        label="Forward"
+        title={`Forward (${IS_MAC ? "⌘]" : "Alt+→"})`}
+        disabled={!canForward}
+        onClick={() => void goForward()}
+      >
+        <ArrowRight />
+      </IconButton>
+    </>
   );
 }
 

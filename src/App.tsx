@@ -8,6 +8,8 @@ import { BranchSidebar } from "./components/BranchSidebar";
 import { CommandPalette } from "./components/CommandPalette";
 import { LineageSpotlight } from "./components/LineageSpotlight";
 import { Toolbar } from "./components/Toolbar";
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import { Toast } from "./components/Toast";
 import { TrunkSettingsModal } from "./components/TrunkSettingsModal";
 import { IconButton } from "./components/ui/IconButton";
 import { cx, FOCUS_RING } from "./components/ui/styles";
@@ -28,6 +30,9 @@ export function App() {
   const notice = useGitMapStore((s) => s.notice);
   const clearNotice = useGitMapStore((s) => s.clearNotice);
   const toggleSidebar = useGitMapStore((s) => s.toggleSidebar);
+  const goBack = useGitMapStore((s) => s.goBack);
+  const setShortcutsOpen = useGitMapStore((s) => s.setShortcutsOpen);
+  const goForward = useGitMapStore((s) => s.goForward);
   // Paths being dragged over the window, or null when nothing is.
   const [dragPaths, setDragPaths] = useState<string[] | null>(null);
 
@@ -40,17 +45,47 @@ export function App() {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
-  // ⌘B / Ctrl+B collapses the branch index so the map gets the full width.
+  // ⌘B / Ctrl+B collapses the branch index so the map gets the full width. Back and forward
+  // through selected commits: Alt+←/→ everywhere, ⌘[ / ⌘] on macOS, and the mouse's side buttons.
   useEffect(() => {
+    const inField = (t: EventTarget | null) =>
+      t instanceof Element && !!t.closest("input, textarea, select, [contenteditable='true']");
     const onKeyDown = (e: KeyboardEvent) => {
       if (hasModKey(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
         e.preventDefault();
         toggleSidebar();
+        return;
+      }
+      if (inField(e.target)) return;
+      if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
+      const back =
+        (e.altKey && !e.metaKey && !e.ctrlKey && e.key === "ArrowLeft") ||
+        (hasModKey(e) && !e.altKey && e.key === "[");
+      const forward =
+        (e.altKey && !e.metaKey && !e.ctrlKey && e.key === "ArrowRight") ||
+        (hasModKey(e) && !e.altKey && e.key === "]");
+      if (back || forward) {
+        e.preventDefault();
+        void (back ? goBack() : goForward());
+      }
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault();
+        void (e.button === 3 ? goBack() : goForward());
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleSidebar]);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, [toggleSidebar, goBack, goForward, setShortcutsOpen]);
 
   // Listen to live .git watcher events
   useEffect(() => {
@@ -126,6 +161,8 @@ export function App() {
 
       <CommandPalette />
       <TrunkSettingsModal />
+      <ShortcutsDialog />
+      <Toast />
       {dragPaths && <DropFrame paths={dragPaths} />}
     </div>
   );

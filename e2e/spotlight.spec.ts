@@ -58,3 +58,10 @@ test("the commit message keeps bullets and code", covers("spotlight.diff"), asyn
   await expect(message).toContainText("trim whitespace first");
   await expect(message).toContainText("if (!user) return false;");
 });
+
+test("a trunk commit that later reached other lanes says so", covers("spotlight.locate"), async ({ app }) => {
+  await app.clickCommit(await app.sha("Merge pull request #12 from acme/feature/login"));
+  const rail = app.spotlight.getByRole("list", { name: "Lineage" });
+  await expect(rail).toContainText("Stays on the trunk; later carried into the lanes below");
+  await expect(rail).not.toContainText(/Merged into\s*Merged/);
+});

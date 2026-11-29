@@ -121,6 +121,8 @@ declare global {
       emit: (event: string, payload?: unknown) => Promise<void>;
       queueDialog: (result: string | null) => void;
       calls: typeof calls;
+      /** Everything the app copied to the clipboard, in order. */
+      copied: string[];
     };
   }
 }
@@ -131,4 +133,5 @@ window.__gitmapE2E = {
     dialogQueue.push(result);
   },
   calls,
+  copied: [],
 };

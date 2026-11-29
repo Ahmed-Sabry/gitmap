@@ -73,6 +73,25 @@ for (const theme of ["dark", "light"] as const) {
 
       await page.getByRole("button", { name: "Trunk branch patterns" }).click();
       await audit(page, "trunk patterns");
+      await page.keyboard.press("Escape");
+
+      await page.keyboard.press("?");
+      await audit(page, "shortcuts");
+      await page.keyboard.press("Escape");
+
+      const sha = await app.sha("Add search");
+      const p = await app.commitPoint(sha);
+      await page.mouse.move(p.x, p.y);
+      await expect(page.getByRole("tooltip")).toBeVisible();
+      await audit(page, "hover card");
+      await page.mouse.click(p.x, p.y, { button: "right" });
+      await expect(page.getByRole("menu", { name: "Commit actions" })).toBeVisible();
+      await audit(page, "context menu");
+      await page.keyboard.press("Escape");
+
+      await app.clickCommit(sha);
+      await app.spotlight.getByRole("button", { name: "Copy…" }).click();
+      await audit(page, "copy menu");
     });
   });
 }

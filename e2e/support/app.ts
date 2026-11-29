@@ -178,6 +178,11 @@ export class GitMapApp {
     return this.page.locator("canvas").first();
   }
 
+  /** Text the app copied to the clipboard, in order. */
+  async copied(): Promise<string[]> {
+    return this.page.evaluate(() => [...window.__gitmapE2E.copied]);
+  }
+
   /** Engine commands the UI sent, in order. */
   async calls(cmd?: string) {
     const all = await this.page.evaluate(() => window.__gitmapE2E.calls);
