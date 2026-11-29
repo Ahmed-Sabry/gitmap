@@ -754,6 +754,30 @@ fn pull_named_by_message_on_a_differently_named_lane_is_a_pull() {
 }
 
 #[test]
+fn foxtrot_merge_shows_what_it_brought_into_the_branch() {
+    let mut repo = FixtureRepo::new();
+    repo.commit_file("a.txt", "1\n", "init");
+    repo.branch("feature");
+    repo.commit_file("f.txt", "feature\n", "feature work");
+    repo.checkout("main");
+    repo.commit_file("a.txt", "2\n", "main work");
+    repo.checkout("feature");
+    let merge = repo.merge_no_ff("main", "Merge branch 'main' into feature");
+    repo.checkout("main");
+    repo.git(&["merge", "--ff-only", "feature"]);
+
+    let engine = RepoEngine::open("test".into(), &repo.path_str(), None, None).unwrap();
+    // On main, the merge brought in the feature's file; main's own change was already there.
+    // Diffing against the first parent (the feature) would show a.txt instead.
+    let files = engine.get_changed_files(&merge).unwrap();
+    let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, vec!["f.txt"]);
+    let diff = engine.get_file_diff(&merge, "f.txt").unwrap();
+    assert!(!diff.lines.is_empty(), "f.txt shows as added");
+    assert!(engine.get_file_diff(&merge, "a.txt").unwrap().lines.is_empty());
+}
+
+#[test]
 fn refs_changed_detects_moved_refs_only() {
     let mut repo = FixtureRepo::new();
     repo.commit_file("a.txt", "1\n", "init");

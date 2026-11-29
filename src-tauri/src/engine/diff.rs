@@ -91,13 +91,13 @@ struct FileChange {
     new_id: Option<gix::ObjectId>,
 }
 
-/// Diffs the commit's tree against its first parent (or the empty
-/// tree for a root commit). Directory entries are dropped; a tree<->file type change is
+/// Diffs the commit's tree against `base_idx` (or the empty tree for a root commit). Directory entries are dropped; a tree<->file type change is
 /// reported as an addition or deletion of the file side only, so a tree is never read as a blob.
 fn collect_changes(
     repo: &gix::Repository,
     arena: &CommitArena,
     commit_idx: u32,
+    base_idx: Option<u32>,
 ) -> Result<Vec<FileChange>, GitMapError> {
     let raw = &arena.commits[commit_idx as usize];
 
@@ -108,8 +108,8 @@ fn collect_changes(
         .tree()
         .map_err(|e| GitMapError::DiffError(e.to_string()))?;
 
-    let old_tree = match raw.parents.first() {
-        Some(&p_idx) => Some(
+    let old_tree = match base_idx {
+        Some(p_idx) => Some(
             repo.find_commit(arena.commits[p_idx as usize].id)
                 .map_err(|e| GitMapError::DiffError(e.to_string()))?
                 .tree()
@@ -241,12 +241,15 @@ fn count_line_diff(old_bytes: &[u8], new_bytes: &[u8]) -> (usize, usize) {
     (additions, deletions)
 }
 
+/// Files changed by `commit_idx` relative to `base_idx` (normally its first parent; see
+/// `RepoEngine::diff_base`), or relative to an empty tree when there is no base.
 pub fn get_changed_files(
     repo: &gix::Repository,
     arena: &CommitArena,
     commit_idx: u32,
+    base_idx: Option<u32>,
 ) -> Result<Vec<ChangedFile>, GitMapError> {
-    let changes = collect_changes(repo, arena, commit_idx)?;
+    let changes = collect_changes(repo, arena, commit_idx, base_idx)?;
     let mut files: Vec<ChangedFile> = changes
         .into_iter()
         .map(|c| {
@@ -284,9 +287,10 @@ pub fn get_file_diff(
     repo: &gix::Repository,
     arena: &CommitArena,
     commit_idx: u32,
+    base_idx: Option<u32>,
     target_path: &str,
 ) -> Result<FileDiff, GitMapError> {
-    let changes = collect_changes(repo, arena, commit_idx)?;
+    let changes = collect_changes(repo, arena, commit_idx, base_idx)?;
     let Some(change) = changes.into_iter().find(|c| c.path == target_path) else {
         return Ok(empty_file_diff(target_path, false, false));
     };
