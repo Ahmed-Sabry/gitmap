@@ -70,7 +70,7 @@
  * Light theme for the panels. The UI is written with Tailwind's dark-first `slate` scale plus a
  * few accent hues, so light mode mirrors each scale around its 500 step (950 <-> 50, 900 <-> 100,
  * ...): dark surfaces become light, light text becomes dark, and translucent accent tints such
- * as `bg-sky-500/15` stay as they are. The canvas has its own palette (`canvas/renderer.ts`).
+ * as `bg-sky-500/15` stay as they are. The canvas reads theme/canvasTheme.ts.
  * Generated from node_modules/tailwindcss/theme.css; hues: slate, sky, emerald, amber, rose, indigo, purple.
  */
 :root[data-theme="light"] {
