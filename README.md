@@ -11,6 +11,10 @@ See [git_branch_lineage_visualizer_prd.md](./git_branch_lineage_visualizer_prd.m
 - `src-tauri/src/models.rs` — Core `BranchContainer`, `CommitNode`, and `RepositoryGraph` types.
 - `src-tauri/src/commands.rs` — Tauri IPC commands exposed to the frontend.
 
+## Portable Windows build
+
+Each release includes `GitMap_<version>_<arch>-portable.zip` next to the installers. Unzip it anywhere (a USB stick works) and run `GitMap.exe`; nothing is installed. The `portable.txt` file beside the executable makes GitMap keep its settings and browser data in a `data` folder next to it instead of the user profile, so the folder must be writable. It needs the WebView2 runtime, which ships with Windows 11 and current Windows 10.
+
 ## Development
 
 ```bash
