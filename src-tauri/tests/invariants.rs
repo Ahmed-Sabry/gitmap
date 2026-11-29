@@ -220,7 +220,10 @@ fn check_ownership_and_lanes(arena: &CommitArena, g: &ReconstructedGraph) {
         );
         match c.kind {
             BranchKind::Trunk => assert_eq!(c.status, BranchStatus::Trunk),
-            BranchKind::Ghost => assert_eq!(c.status, BranchStatus::MergedAndDeleted),
+            BranchKind::Ghost => assert!(matches!(
+                c.status,
+                BranchStatus::MergedAndDeleted | BranchStatus::Pulled
+            )),
             BranchKind::Detached => assert_eq!(c.status, BranchStatus::Stale),
             BranchKind::Live => assert!(matches!(
                 c.status,

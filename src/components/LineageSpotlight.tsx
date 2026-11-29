@@ -34,6 +34,11 @@ function statusBadge(status: BranchStatus): { label: string; cls: string } {
         label: "Deleted / Reconstructed",
         cls: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
       };
+    case "Pulled":
+      return {
+        label: "Pulled from upstream",
+        cls: "bg-sky-500/15 text-sky-300 border-sky-500/30",
+      };
     case "Stale":
       return { label: "Stale", cls: "bg-slate-500/15 text-slate-400 border-slate-600/40" };
   }
@@ -187,7 +192,11 @@ export function LineageSpotlight() {
             3. Merged Into (Destination)
           </div>
 
-          {!lineage.merged_into.is_merged ? (
+          {!lineage.merged_into.is_merged && lineage.created_in.status === "Trunk" ? (
+            <span className="inline-block rounded border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
+              On trunk
+            </span>
+          ) : !lineage.merged_into.is_merged ? (
             <span className="inline-block rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-300">
               Open / Unmerged
             </span>

@@ -117,15 +117,18 @@ pub fn classify_graph(arena: &CommitArena, graph: &mut ReconstructedGraph, now_t
         }
     }
 
-    // 2. Detect SquashInferred commits on Trunk / Live branches
+    // 2. Detect SquashInferred commits on Trunk / Live branches, and on Pulled lanes: those hold
+    // a branch's upstream commits (e.g. PRs squash-merged on the host before a local `git pull`).
     let mut squash_candidates: Vec<(u32, usize, u64)> = Vec::new();
     for (idx, commit) in arena.commits.iter().enumerate() {
         if commit.parents.len() > 1 {
             continue;
         }
         if let Some(c_idx) = graph.commit_owner[idx] {
-            let kind = graph.containers[c_idx].kind;
-            if (kind == BranchKind::Trunk || kind == BranchKind::Live)
+            let c = &graph.containers[c_idx];
+            if (c.kind == BranchKind::Trunk
+                || c.kind == BranchKind::Live
+                || c.status == BranchStatus::Pulled)
                 && let Some(pr) = detect_squash_pr(&commit.summary, commit.full_message.as_deref())
             {
                 commit_merge_types[idx] = MergeType::SquashInferred;

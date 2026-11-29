@@ -88,10 +88,20 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     });
   }, [zoomPercent, size.width, size.height]);
 
+  // The canvas container only mounts once a graph is loaded, so on the render that opens a
+  // repo `size` still holds its 800x600 default. Fits measure the container directly.
+  const measureView = () => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    return rect && rect.width > 0 && rect.height > 0
+      ? { width: rect.width, height: rect.height }
+      : size;
+  };
+
   // Fit graph when requested
   useEffect(() => {
     if (!graph || scene.branches.length === 0) return;
-    const fitted = fitRectInViewport(scene.worldBounds, size.width, size.height, 48);
+    const view = measureView();
+    const fitted = fitRectInViewport(scene.worldBounds, view.width, view.height, 48);
     setVp(fitted);
     setZoomPercent(fitted.zoom * 100);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -110,7 +120,8 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     if (!focusBranchId) return;
     const pb = scene.branchById.get(focusBranchId);
     if (!pb) return;
-    const fitted = fitRectInViewport(pb.rect, size.width, size.height, 96);
+    const view = measureView();
+    const fitted = fitRectInViewport(pb.rect, view.width, view.height, 96);
     setVp(fitted);
     setZoomPercent(fitted.zoom * 100);
     // eslint-disable-next-line react-hooks/exhaustive-deps

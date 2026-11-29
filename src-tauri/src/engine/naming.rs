@@ -10,6 +10,9 @@ pub struct RecoveredBranchName {
     pub pr_number: Option<u64>,
     pub target_hint: Option<String>,
     pub source: NameSource,
+    /// The merged side came from a remote (`… of <url>` or `remote-tracking branch`), i.e. the
+    /// merge was made by `git pull` or a fetch-then-merge.
+    pub from_remote: bool,
 }
 
 static GITHUB_PR_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -24,7 +27,7 @@ static AZURE_PR_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^Merged PR (\d+): (.+)$").expect("valid regex"));
 
 static STD_GIT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^Merge branch '([^']+)'(?: of \S+)?(?: into '?([^'\s]+)'?)?").expect("valid regex")
+    Regex::new(r"^Merge branch '([^']+)'( of \S+)?(?: into '?([^'\s]+)'?)?").expect("valid regex")
 });
 
 static REMOTE_TRACKING_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -53,6 +56,7 @@ pub fn recover_branch_name(message: &str, fallback_sha: &str) -> RecoveredBranch
             pr_number: pr,
             target_hint: None,
             source: NameSource::MergeMessage,
+            from_remote: false,
         };
     }
 
@@ -67,6 +71,7 @@ pub fn recover_branch_name(message: &str, fallback_sha: &str) -> RecoveredBranch
             pr_number: pr,
             target_hint: None,
             source: NameSource::MergeMessage,
+            from_remote: false,
         };
     }
 
@@ -81,17 +86,19 @@ pub fn recover_branch_name(message: &str, fallback_sha: &str) -> RecoveredBranch
             pr_number: pr,
             target_hint: None,
             source: NameSource::MergeMessage,
+            from_remote: false,
         };
     }
 
     if let Some(caps) = STD_GIT_RE.captures(first_line) {
         let branch = caps.get(1).map(|m| m.as_str()).unwrap_or("branch");
-        let target_hint = caps.get(2).map(|m| m.as_str().to_string());
+        let target_hint = caps.get(3).map(|m| m.as_str().to_string());
         return RecoveredBranchName {
             name: branch.to_string(),
             pr_number: None,
             target_hint,
             source: NameSource::MergeMessage,
+            from_remote: caps.get(2).is_some(),
         };
     }
 
@@ -104,6 +111,7 @@ pub fn recover_branch_name(message: &str, fallback_sha: &str) -> RecoveredBranch
             pr_number: None,
             target_hint,
             source: NameSource::MergeMessage,
+            from_remote: true,
         };
     }
 
@@ -113,6 +121,7 @@ pub fn recover_branch_name(message: &str, fallback_sha: &str) -> RecoveredBranch
         pr_number: None,
         target_hint: None,
         source: NameSource::Fallback,
+        from_remote: false,
     }
 }
 
@@ -145,6 +154,27 @@ mod tests {
         assert_eq!(res.name, "feature/checkout");
         assert_eq!(res.target_hint.as_deref(), Some("develop"));
         assert_eq!(res.source, NameSource::MergeMessage);
+    }
+
+    #[test]
+    fn flags_merges_from_a_remote() {
+        let pull = recover_branch_name(
+            "Merge branch 'dev' of https://github.com/org/repo into dev",
+            "a1b2c3d",
+        );
+        assert_eq!(pull.name, "dev");
+        assert_eq!(pull.target_hint.as_deref(), Some("dev"));
+        assert!(pull.from_remote);
+
+        let tracking =
+            recover_branch_name("Merge remote-tracking branch 'origin/feature' into dev", "a1b2c3d");
+        assert_eq!(tracking.name, "feature");
+        assert_eq!(tracking.target_hint.as_deref(), Some("dev"));
+        assert!(tracking.from_remote);
+
+        let local = recover_branch_name("Merge branch 'dev' into feature", "a1b2c3d");
+        assert!(!local.from_remote);
+        assert_eq!(local.target_hint.as_deref(), Some("feature"));
     }
 
     #[test]
