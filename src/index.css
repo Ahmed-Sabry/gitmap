@@ -1,9 +1,70 @@
 @import "tailwindcss";
+@import "./theme/tokens.css";
 
-/* Native controls (date inputs, scrollbars) follow the app theme. */
-:root {
-  color-scheme: dark;
+/*
+ * Semantic utilities over the Precision Cartography tokens (theme/tokens.css). `inline` makes
+ * each utility reference the live CSS variable, so switching `data-theme` re-themes everything.
+ *   surfaces:  bg-canvas  bg-surface  bg-elevated  bg-hover
+ *   hairlines: border-hairline  border-hairline-strong
+ *   ink:       text-ink  text-ink-secondary  text-ink-muted  text-accent
+ *   signals:   text-signal-trunk  bg-signal-merged/15  ...   diffs: bg-diff-add-bg  text-diff-del-ink
+ */
+@theme inline {
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-hover: var(--bg-hover);
+
+  --color-hairline: var(--border-subtle);
+  --color-hairline-strong: var(--border-strong);
+
+  --color-ink: var(--ink-primary);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-muted: var(--ink-muted);
+  --color-accent: var(--accent);
+
+  --color-signal-trunk: var(--signal-trunk);
+  --color-signal-merged: var(--signal-merged);
+  --color-signal-active: var(--signal-active);
+  --color-signal-pulled: var(--signal-pulled);
+  --color-signal-squash: var(--signal-squash);
+  --color-signal-stale: var(--signal-stale);
+
+  --color-diff-add-bg: var(--diff-add-bg);
+  --color-diff-add-ink: var(--diff-add-ink);
+  --color-diff-del-bg: var(--diff-del-bg);
+  --color-diff-del-ink: var(--diff-del-ink);
 }
+
+/* Bundled faces (imported in main.tsx) so the desktop app renders identically offline. */
+@theme {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    /* Counts, dates and zoom levels line up in columns across the whole instrument. */
+    font-variant-numeric: tabular-nums;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+  }
+
+  code,
+  kbd,
+  pre,
+  samp {
+    font-family: var(--font-mono);
+    font-variant-ligatures: none;
+  }
+}
+
+/*
+ * LEGACY (removed in Slice 3.4): components not yet migrated to the semantic tokens still use
+ * Tailwind's palette, so the inversion block below keeps them readable in light mode.
+ */
 
 /*
  * Light theme for the panels. The UI is written with Tailwind's dark-first `slate` scale plus a

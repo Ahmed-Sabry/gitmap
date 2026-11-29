@@ -1,0 +1,75 @@
+/*
+ * GitMap "Precision Cartography" semantic tokens — the single source of truth for colour.
+ *
+ * Three tiers:
+ *   1. Surfaces & hairlines (--bg-*, --border-*): quiet, achromatic chrome.
+ *   2. Ink (--ink-*, --accent): text hierarchy plus one Signal Vermilion accent reserved for
+ *      selection, focus and "you are here" marks.
+ *   3. Signals (--signal-*, --diff-*): the only chromatic colours, each carrying meaning
+ *      (branch status, merge kind, diff change).
+ *
+ * The Canvas 2D renderer cannot read CSS variables cheaply, so `canvasTheme.ts` mirrors these
+ * values. `theme/__tests__/canvasTheme.test.ts` parses this file and fails if the two drift.
+ * Keep every value a hex literal (#rrggbb or #rrggbbaa) so both sides can share it verbatim.
+ */
+
+/* "Obsidian Ink" — warm near-black, the default before the store hydrates. */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-canvas: #100f0d;
+  --bg-surface: #171613;
+  --bg-elevated: #201e1a;
+  --bg-hover: #2a2722;
+
+  --border-subtle: #ede4d414;
+  --border-strong: #ede4d42b;
+
+  --ink-primary: #ede6da;
+  --ink-secondary: #b5ab9b;
+  --ink-muted: #857c6f;
+  --accent: #ff5b37;
+
+  --signal-trunk: #93a8c8;
+  --signal-merged: #74c294;
+  --signal-active: #e6b24f;
+  --signal-pulled: #6db8c6;
+  --signal-squash: #b598d8;
+  --signal-stale: #8b8377;
+
+  --diff-add-bg: #74c2941f;
+  --diff-add-ink: #9fd8b4;
+  --diff-del-bg: #ff6a5a1f;
+  --diff-del-ink: #f4a196;
+}
+
+/* "Drafting Paper" — toned paper with graphite ink. */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-canvas: #f5f1e8;
+  --bg-surface: #faf7f0;
+  --bg-elevated: #ffffff;
+  --bg-hover: #ece6d9;
+
+  --border-subtle: #2a221717;
+  --border-strong: #2a221730;
+
+  --ink-primary: #1d1a15;
+  --ink-secondary: #4f4840;
+  --ink-muted: #756c60;
+  --accent: #d13e1a;
+
+  --signal-trunk: #3e5c87;
+  --signal-merged: #2e7a4e;
+  --signal-active: #9c6609;
+  --signal-pulled: #23707f;
+  --signal-squash: #6c4a99;
+  --signal-stale: #81796d;
+
+  --diff-add-bg: #2e7a4e1a;
+  --diff-add-ink: #1f5c39;
+  --diff-del-bg: #d13e1a1a;
+  --diff-del-ink: #9c2f14;
+}
