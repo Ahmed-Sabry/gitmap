@@ -1,8 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open } from "@tauri-apps/plugin-dialog";
-import { AlertTriangle, Info, X } from "lucide-react";
-import { useCallback, useEffect, type ReactNode } from "react";
+import { AlertTriangle, FolderOpen, Info, X } from "lucide-react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { BranchCanvas } from "./components/BranchCanvas";
 import { BranchSidebar } from "./components/BranchSidebar";
 import { CommandPalette } from "./components/CommandPalette";
@@ -24,6 +24,8 @@ export function App() {
   const notice = useGitMapStore((s) => s.notice);
   const clearNotice = useGitMapStore((s) => s.clearNotice);
   const toggleSidebar = useGitMapStore((s) => s.toggleSidebar);
+  // Paths being dragged over the window, or null when nothing is.
+  const [dragPaths, setDragPaths] = useState<string[] | null>(null);
 
   useEffect(() => {
     void loadRecentRepos();
@@ -60,8 +62,14 @@ export function App() {
   useEffect(() => {
     const webview = getCurrentWebviewWindow();
     const unlistenPromise = webview.onDragDropEvent((event) => {
-      if (event.payload.type === "drop" && event.payload.paths.length > 0) {
-        void openRepository(event.payload.paths[0]);
+      const { payload } = event;
+      if (payload.type === "enter") {
+        setDragPaths(payload.paths.length > 0 ? payload.paths : null);
+      } else if (payload.type === "leave") {
+        setDragPaths(null);
+      } else if (payload.type === "drop") {
+        setDragPaths(null);
+        if (payload.paths.length > 0) void openRepository(payload.paths[0]);
       }
     });
     return () => {
@@ -109,6 +117,7 @@ export function App() {
 
       <CommandPalette />
       <TrunkSettingsModal />
+      {dragPaths && <DropFrame paths={dragPaths} />}
     </div>
   );
 }
@@ -139,6 +148,30 @@ function Banner({
       <IconButton label="Dismiss" size="sm" onClick={onDismiss}>
         <X />
       </IconButton>
+    </div>
+  );
+}
+
+/**
+ * A full-window target frame while a folder is dragged over GitMap. Purely visual: the drop
+ * itself arrives through the webview's drag-drop event, so the frame never takes pointer events.
+ */
+function DropFrame({ paths }: { paths: string[] }) {
+  const name = paths[0].replace(/[\\/]+$/, "").split(/[\\/]/).pop() || paths[0];
+  return (
+    <div aria-hidden className="pointer-events-none fixed inset-0 z-[60] bg-canvas/55 p-2">
+      <div className="flex h-full w-full items-center justify-center rounded-[8px] border border-dashed border-accent bg-accent/[0.04]">
+        <div className="flex items-center gap-2.5 rounded-[6px] border border-hairline-strong bg-elevated px-3.5 py-2.5 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.45)]">
+          <FolderOpen className="h-4 w-4 shrink-0 text-accent" />
+          <div className="flex min-w-0 flex-col">
+            <span className="text-[12px] font-medium text-ink">Drop to open repository</span>
+            <span className="max-w-[320px] truncate font-mono text-[10.5px] text-ink-muted">
+              {name}
+              {paths.length > 1 && ` + ${paths.length - 1} more (first folder opens)`}
+            </span>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

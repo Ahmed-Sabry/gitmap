@@ -30,6 +30,11 @@ interface BranchCanvasProps {
 
 const MINIMAP_W = 196;
 const MINIMAP_H = 112;
+/**
+ * Below this pane width the minimap and the bottom-right HUD would collide (e.g. a 1024px window
+ * with the spotlight open), so the minimap steps aside; the HUD's Fit still recovers the view.
+ */
+const MINIMAP_MIN_PANE_WIDTH = 520;
 const ZOOM_STEP = 1.2;
 const CANVAS_FONTS = [
   `400 11px ${FONT_SANS}`,
@@ -492,20 +497,22 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
       />
 
       {/* Minimap */}
-      <div className="pointer-events-auto absolute bottom-3 left-3 overflow-hidden rounded-[6px] border border-hairline-strong bg-surface shadow-[0_8px_24px_-12px_rgb(0_0_0/0.4)]">
-        <canvas
-          ref={minimapRef}
-          width={MINIMAP_W}
-          height={MINIMAP_H}
-          aria-label="Overview map: press or drag to move the view"
-          onPointerDown={handleMinimapPointerDown}
-          onPointerMove={handleMinimapPointerMove}
-          onPointerUp={endMinimapDrag}
-          onPointerCancel={endMinimapDrag}
-          style={{ width: MINIMAP_W, height: MINIMAP_H, touchAction: "none" }}
-          className={`block ${minimapDrag ? "cursor-grabbing" : "cursor-grab"}`}
-        />
-      </div>
+      {size.width >= MINIMAP_MIN_PANE_WIDTH && (
+        <div className="pointer-events-auto absolute bottom-3 left-3 overflow-hidden rounded-[6px] border border-hairline-strong bg-surface shadow-[0_8px_24px_-12px_rgb(0_0_0/0.4)]">
+          <canvas
+            ref={minimapRef}
+            width={MINIMAP_W}
+            height={MINIMAP_H}
+            aria-label="Overview map: press or drag to move the view"
+            onPointerDown={handleMinimapPointerDown}
+            onPointerMove={handleMinimapPointerMove}
+            onPointerUp={endMinimapDrag}
+            onPointerCancel={endMinimapDrag}
+            style={{ width: MINIMAP_W, height: MINIMAP_H, touchAction: "none" }}
+            className={`block ${minimapDrag ? "cursor-grabbing" : "cursor-grab"}`}
+          />
+        </div>
+      )}
 
       <CanvasHud
         className="absolute right-3 bottom-3"
