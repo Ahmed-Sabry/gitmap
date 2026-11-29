@@ -48,7 +48,7 @@ export const DECLUTTER_FILTERS: readonly {
   {
     key: "hideSyncMerges",
     label: "Hide sync merges",
-    hint: "Drop trunk-into-branch catch-up merges",
+    hint: "Drop links for merges down from a parent branch, and pulls",
   },
   {
     key: "hideStale",

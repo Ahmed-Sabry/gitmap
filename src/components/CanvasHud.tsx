@@ -201,12 +201,26 @@ export function Legend() {
       <Section title="Connectors">
         <Item
           label="Merge"
-          glyph={<path d="M1 12 C 12 12, 16 2, 27 2" fill="none" stroke={merged} strokeWidth="1.75" strokeLinecap="round" />}
+          glyph={
+            <>
+              <path d="M1 12 C 12 12, 15 8, 22 4" fill="none" stroke={merged} strokeWidth="1.75" strokeLinecap="round" />
+              <path d="M27 1.5 L20.4 2.2 L23.4 6.6 Z" fill={merged} />
+            </>
+          }
         />
         <Item
-          label="Sync back"
+          label="Merge down"
           glyph={
-            <path d="M1 2 C 12 2, 16 12, 27 12" fill="none" stroke="var(--signal-stale)" strokeWidth="1.75" strokeDasharray="4 3" />
+            <>
+              <path d="M1 2 C 12 2, 15 6, 22 10" fill="none" stroke="var(--signal-trunk)" strokeWidth="1.75" strokeLinecap="round" />
+              <path d="M27 12.5 L20.4 11.8 L23.4 7.4 Z" fill="var(--signal-trunk)" />
+            </>
+          }
+        />
+        <Item
+          label="Pull"
+          glyph={
+            <path d="M1 2 C 12 2, 16 12, 27 12" fill="none" stroke="var(--signal-pulled)" strokeWidth="1.75" strokeDasharray="4 3" />
           }
         />
         <Item

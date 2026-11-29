@@ -43,7 +43,7 @@ describe("CanvasHud", () => {
     hud();
     fireEvent.click(screen.getByRole("button", { name: "Legend" }));
     const legend = screen.getByRole("dialog", { name: "Map legend" });
-    for (const label of ["Merge", "Squash / rebased", "Deleted", "Sync back"]) {
+    for (const label of ["Merge", "Squash / rebased", "Deleted", "Merge down", "Pull"]) {
       expect(legend).toHaveTextContent(label);
     }
   });

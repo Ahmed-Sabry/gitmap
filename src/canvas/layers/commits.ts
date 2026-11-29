@@ -13,13 +13,12 @@ export interface CommitMarks {
   hoveredCommitSha: string | null;
 }
 
-export type StationKind = "station" | "interchange" | "diamond" | "minor";
+export type StationKind = "station" | "interchange" | "diamond";
 
 /** Which glyph a commit is drawn with. */
 export function stationKind(pc: PositionedCommit): StationKind {
   const c = pc.commit;
   if (c.merge_type === "SquashInferred" || c.rebased_hint) return "diamond";
-  if (c.merge_type === "SyncBackMerge") return "minor";
   if (c.is_merge) return "interchange";
   return "station";
 }
@@ -65,7 +64,7 @@ export function drawCommits(lc: LayerContext, marks: CommitMarks) {
     const signal = lane ? laneSignal(theme, lane.branch.status) : theme.inkSecondary;
     const stroke = pc.commit.merge_type === "SquashInferred" ? theme.signals.squash : signal;
 
-    const base = kind === "minor" ? 4.5 : kind === "diamond" ? 7.5 : 6.5;
+    const base = kind === "diamond" ? 7.5 : 6.5;
     const r = base + (hovered ? 1.5 : 0) + (selected ? 1.5 : 0);
 
     ctx.save();

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CommitNode } from "../../types/gitmap";
 import { stationKind } from "../layers/commits";
+import { mergeLinkPath } from "../layers/connectors";
 import { getMinimapTransform, minimapToWorld } from "../layers/minimap";
 import { buildSpotlight, spotAlpha, spotEmphasis } from "../layers/shared";
 import type { LineageInfo } from "../../types/gitmap";
@@ -13,9 +14,35 @@ describe("stationKind", () => {
   it("picks a glyph per commit role", () => {
     expect(stationKind(commit({}))).toBe("station");
     expect(stationKind(commit({ is_merge: true, merge_type: "ForwardMerge" }))).toBe("interchange");
-    expect(stationKind(commit({ is_merge: true, merge_type: "SyncBackMerge" }))).toBe("minor");
+    // A merge down from the parent is as much a merge as a delivery into the target.
+    expect(stationKind(commit({ is_merge: true, merge_type: "SyncBackMerge" }))).toBe("interchange");
     expect(stationKind(commit({ merge_type: "SquashInferred" }))).toBe("diamond");
     expect(stationKind(commit({ rebased_hint: true }))).toBe("diamond");
+  });
+});
+
+describe("mergeLinkPath", () => {
+  it("points the arrowhead at the merge commit, from the source lane's side", () => {
+    // A parent lane above merged down into a lane below, and a lane below merged up.
+    for (const [y1, y2] of [[0, 96], [192, 96]]) {
+      const p = mergeLinkPath(100, y1, 400, y2);
+      expect(p.ux).toBeGreaterThan(0);
+      expect(Math.sign(p.uy)).toBe(Math.sign(y2 - y1));
+      expect(Math.hypot(p.ux, p.uy)).toBeCloseTo(1);
+      // The point stops short of the commit, on the line of travel into it.
+      const gap = Math.hypot(400 - p.tipX, y2 - p.tipY);
+      expect(gap).toBeGreaterThan(6.5);
+      expect(p.tipX + p.ux * gap).toBeCloseTo(400);
+      expect(p.tipY + p.uy * gap).toBeCloseTo(y2);
+      // It leaves the source lane straight away instead of running along its track.
+      expect(Math.sign(p.c1y - y1)).toBe(Math.sign(y2 - y1));
+    }
+  });
+
+  it("is a straight run between commits in the same row", () => {
+    const p = mergeLinkPath(100, 96, 400, 96);
+    expect([p.c1y, p.c2y, p.tipY, p.uy]).toEqual([96, 96, 96, 0]);
+    expect(p.ux).toBe(1);
   });
 });
 

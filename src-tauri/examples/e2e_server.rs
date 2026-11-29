@@ -61,6 +61,12 @@ fn main() {
     );
     fixtures.insert("live".to_string(), Fixture { repo: build_live() });
     fixtures.insert(
+        "merge-down".to_string(),
+        Fixture {
+            repo: build_merge_down(),
+        },
+    );
+    fixtures.insert(
         "many-branches".to_string(),
         Fixture {
             repo: build_many_branches(230),
@@ -86,6 +92,35 @@ fn main() {
 
 // ---------------------------------------------------------------------------------------------
 // Fixtures
+
+/// A branch that takes merges from its parent and from a sibling: `x` leaves main, main moves on
+/// and is merged down into `x`, and `y` is merged into `x` as well.
+fn build_merge_down() -> FixtureRepo {
+    let mut r = FixtureRepo::new_named("merge-down");
+    // Recent against REFERENCE_TS, so no lane is stale.
+    r.tick_advance(126 * 86_400);
+    r.commit_file("a.txt", "0\n", "Initial commit");
+    r.commit_file("a.txt", "1\n", "Set up the project");
+    r.branch("x");
+    r.commit_file("x.txt", "1\n", "Start x");
+    r.commit_file("x.txt", "2\n", "More x");
+    r.commit_file("x.txt", "3\n", "Third x commit");
+    r.checkout("main");
+    r.commit_file("a.txt", "2\n", "Main moves on");
+    r.branch("y");
+    r.commit_file("y.txt", "1\n", "Start y");
+    r.commit_file("y.txt", "2\n", "Finish y");
+    r.checkout("main");
+    r.commit_file("a.txt", "3\n", "Main moves on again");
+    r.checkout("x");
+    r.merge_no_ff("main", "Merge branch 'main' into x");
+    r.commit_file("x.txt", "4\n", "x after the merge down");
+    r.merge_no_ff("y", "Merge branch 'y' into x");
+    r.commit_file("x.txt", "5\n", "x after taking y");
+    r.checkout("main");
+    r.commit_file("a.txt", "4\n", "Main keeps going");
+    r
+}
 
 /// One repository with every lane kind and merge kind the UI distinguishes.
 fn build_showcase() -> FixtureRepo {

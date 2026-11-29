@@ -366,3 +366,51 @@ fn linked_worktree() {
     let engine = open(&worktree.to_string_lossy(), source.tick() + 60);
     insta::assert_snapshot!(summarize(&engine, &["worktree work", "login form"]));
 }
+
+/// Branch `x` leaves main and gets three commits, main moves on and is merged down into `x`,
+/// and another branch `y` is merged into `x` as well. With `deliver`, `x` is then merged back
+/// into main and both branches are deleted.
+fn branch_with_merges_down(deliver: bool) -> (FixtureRepo, i64) {
+    let mut repo = FixtureRepo::new();
+    repo.commit_file("a.txt", "0\n", "m0");
+    repo.commit_file("a.txt", "1\n", "m1");
+    repo.branch("x");
+    repo.commit_file("x.txt", "1\n", "x1");
+    repo.commit_file("x.txt", "2\n", "x2");
+    repo.commit_file("x.txt", "3\n", "x3");
+    repo.checkout("main");
+    repo.commit_file("a.txt", "2\n", "m2");
+    repo.branch("y");
+    repo.commit_file("y.txt", "1\n", "y1");
+    repo.commit_file("y.txt", "2\n", "y2");
+    repo.checkout("main");
+    repo.commit_file("a.txt", "3\n", "m3");
+    repo.checkout("x");
+    repo.merge_no_ff("main", "Merge branch 'main' into x");
+    repo.commit_file("x.txt", "4\n", "x4");
+    repo.merge_no_ff("y", "Merge branch 'y' into x");
+    repo.commit_file("x.txt", "5\n", "x5");
+    repo.checkout("main");
+    repo.commit_file("a.txt", "4\n", "m4");
+    if deliver {
+        repo.merge_no_ff("x", "Merge branch 'x'");
+        repo.delete_branch("x");
+        repo.delete_branch("y");
+    }
+    let now = repo.tick();
+    (repo, now)
+}
+
+#[test]
+fn branch_takes_merges_from_its_parent_and_a_sibling() {
+    let (repo, now) = branch_with_merges_down(false);
+    let engine = open(&repo.path_str(), now);
+    insta::assert_snapshot!(summarize(&engine, &["x1", "y1", "m3"]));
+}
+
+#[test]
+fn deleted_branch_that_took_merges_from_its_parent_and_a_sibling() {
+    let (repo, now) = branch_with_merges_down(true);
+    let engine = open(&repo.path_str(), now);
+    insta::assert_snapshot!(summarize(&engine, &["x1", "y1", "m3"]));
+}
