@@ -60,3 +60,54 @@
     font-variant-ligatures: none;
   }
 }
+
+/*
+ * Focus fallback for any focusable element that doesn't use the shared FOCUS_RING utility
+ * (ui/styles.ts). Utilities sit in a later layer, so `outline-none` still opts out.
+ */
+@layer base {
+  :focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  }
+}
+
+/*
+ * Thin, theme-matched scrollbars. WebKit (the macOS webview) and Chromium use the pseudo-elements;
+ * the standard properties are only applied where those don't exist, since setting them makes
+ * Chromium ignore the pseudo-elements.
+ */
+@layer base {
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  /* A transparent border insets the thumb, leaving a slim 4px pill. */
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+    background-color: var(--border-strong);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--ink-muted);
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--border-strong) transparent;
+    }
+  }
+}
