@@ -45,7 +45,7 @@ export default defineConfig({
       stdout: "pipe",
     },
     {
-      command: `npx vite --mode e2e --port ${APP_PORT} --strictPort`,
+      command: `npx vite --mode e2e --host 127.0.0.1 --port ${APP_PORT} --strictPort`,
       url: `http://127.0.0.1:${APP_PORT}`,
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,
