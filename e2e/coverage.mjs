@@ -10,7 +10,7 @@ const ids = [...block.matchAll(/^\s*"([a-z0-9.-]+)":/gm)].map((m) => m[1]);
 const out = execFileSync(
   "npx",
   ["playwright", "test", "--list", "--reporter=json", "--project=chromium"],
-  { encoding: "utf8", env: { ...process.env, GITMAP_E2E_LIST: "1" }, maxBuffer: 64 << 20 },
+  { encoding: "utf8", maxBuffer: 64 << 20 },
 );
 const report = JSON.parse(out);
 const tags = new Set();
