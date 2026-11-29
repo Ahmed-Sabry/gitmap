@@ -1,10 +1,12 @@
 name: Release
 
-# Pushing a `v*` tag builds installers and attaches them to a draft GitHub release.
-# Running the workflow by hand builds the same installers as workflow artifacts only.
+# Pushing a `v*` tag builds only the Windows x64 portable zip and attaches it to a draft GitHub
+# release. Every other variant is on demand: run the workflow by hand and tick the variants you
+# want. A manual run uploads them as workflow artifacts, or attaches them to an existing release
+# when you give its tag (the run then builds that tag's code).
 #
-# Windows also gets a portable zip: the bare executable plus `portable.txt`, which makes the app
-# keep its data in a folder next to itself (see src-tauri/src/portable.rs).
+# The portable zip is the bare executable plus `portable.txt`, which makes the app keep its data
+# in a folder next to itself (see src-tauri/src/portable.rs). Windows installer builds include it.
 #
 # Signing is optional: each platform signs when its secrets are set and builds unsigned otherwise.
 #   macOS (Developer ID + notarization): APPLE_CERTIFICATE (base64 .p12),
@@ -14,41 +16,77 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      macos:
+        description: macOS (Universal) installer
+        type: boolean
+        default: true
+      windows_x64:
+        description: Windows (x64) installers and portable zip
+        type: boolean
+        default: true
+      windows_arm64:
+        description: Windows (ARM64) installer and portable zip
+        type: boolean
+        default: true
+      tag:
+        description: Attach to the release for this tag (e.g. v0.4.0); empty uploads workflow artifacts only
+        type: string
+        default: ""
 
 permissions:
   contents: write
 
+env:
+  # The release to attach to: the pushed tag, or the tag given to a manual run.
+  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          MACOS: ${{ inputs.macos }}
+          WINDOWS_X64: ${{ inputs.windows_x64 }}
+          WINDOWS_ARM64: ${{ inputs.windows_arm64 }}
+        run: |
+          macos='{"name":"macOS (Universal)","runner":"macos-latest","rust_targets":"aarch64-apple-darwin,x86_64-apple-darwin","args":"--target universal-apple-darwin","bundle_dir":"src-tauri/target/universal-apple-darwin/release/bundle","artifact":"gitmap-macos-universal"}'
+          windows_x64='{"name":"Windows (x64)","runner":"windows-latest","rust_targets":"x86_64-pc-windows-msvc","args":"--target x86_64-pc-windows-msvc","bundle_dir":"src-tauri/target/x86_64-pc-windows-msvc/release/bundle","artifact":"gitmap-windows-x64","portable_arch":"x64"}'
+          # WiX (MSI) cannot target ARM64, so ARM64 ships the NSIS installer only.
+          windows_arm64='{"name":"Windows (ARM64)","runner":"windows-latest","rust_targets":"aarch64-pc-windows-msvc","args":"--target aarch64-pc-windows-msvc --bundles nsis","bundle_dir":"src-tauri/target/aarch64-pc-windows-msvc/release/bundle","artifact":"gitmap-windows-arm64","portable_arch":"arm64"}'
+
+          if [ "$EVENT" = "push" ]; then
+            # Tag push: the x64 executable only, no installers.
+            entries=$(echo "$windows_x64" | jq -c '.name = "Windows (x64) portable" | .portable_only = true | .args = "--target x86_64-pc-windows-msvc --no-bundle"')
+          else
+            entries=""
+            [ "$MACOS" = "true" ] && entries="$entries $macos"
+            [ "$WINDOWS_X64" = "true" ] && entries="$entries $windows_x64"
+            [ "$WINDOWS_ARM64" = "true" ] && entries="$entries $windows_arm64"
+            if [ -z "$entries" ]; then
+              echo "::error::Select at least one variant to build"
+              exit 1
+            fi
+          fi
+          echo "matrix=$(echo "$entries" | jq -sc '{include: .}')" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: macOS (Universal)
-            runner: macos-latest
-            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
-            args: --target universal-apple-darwin
-            bundle_dir: src-tauri/target/universal-apple-darwin/release/bundle
-            artifact: gitmap-macos-universal
-          - name: Windows (x64)
-            runner: windows-latest
-            rust_targets: x86_64-pc-windows-msvc
-            args: --target x86_64-pc-windows-msvc
-            bundle_dir: src-tauri/target/x86_64-pc-windows-msvc/release/bundle
-            artifact: gitmap-windows-x64
-            portable_arch: x64
-          # WiX (MSI) cannot target ARM64, so ARM64 ships the NSIS installer only.
-          - name: Windows (ARM64)
-            runner: windows-latest
-            rust_targets: aarch64-pc-windows-msvc
-            args: --target aarch64-pc-windows-msvc --bundles nsis
-            bundle_dir: src-tauri/target/aarch64-pc-windows-msvc/release/bundle
-            artifact: gitmap-windows-arm64
-            portable_arch: arm64
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A manual run that attaches to a release builds that release's tag.
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -85,15 +123,20 @@ jobs:
           fi
 
       - uses: tauri-apps/tauri-action@v0
+        if: ${{ !matrix.portable_only }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           # Without a tag (manual runs) the action only builds.
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-          releaseName: GitMap ${{ github.ref_name }}
+          tagName: ${{ env.RELEASE_TAG }}
+          releaseName: GitMap ${{ env.RELEASE_TAG }}
           releaseBody: See the assets below to download GitMap for macOS or Windows.
           releaseDraft: true
           args: ${{ matrix.args }}
+
+      - name: Build the executable
+        if: ${{ matrix.portable_only }}
+        run: npx tauri build ${{ matrix.args }}
 
       - name: Package the portable zip
         if: runner.os == 'Windows'
@@ -102,20 +145,29 @@ jobs:
           $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           $zip = "portable/GitMap_${version}_${{ matrix.portable_arch }}-portable.zip"
           New-Item -ItemType Directory -Force portable/GitMap | Out-Null
-          Copy-Item "${{ matrix.bundle_dir }}/../gitmap.exe" portable/GitMap/GitMap.exe
+          # The executable sits beside the bundle folder, which a --no-bundle build never creates.
+          $exe = Join-Path (Split-Path "${{ matrix.bundle_dir }}") gitmap.exe
+          Copy-Item $exe portable/GitMap/GitMap.exe
           Copy-Item src-tauri/portable.txt portable/GitMap/
           Compress-Archive -Path portable/GitMap -DestinationPath $zip
           "PORTABLE_ZIP=$zip" >> $env:GITHUB_ENV
 
       - name: Attach the portable zip to the release
-        if: runner.os == 'Windows' && github.ref_type == 'tag'
+        if: runner.os == 'Windows' && env.RELEASE_TAG != ''
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" $env:PORTABLE_ZIP --clobber
+        run: |
+          # Without the tauri action (portable-only builds) nothing has created the release yet.
+          gh release view $env:RELEASE_TAG *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:RELEASE_TAG --draft --verify-tag --title "GitMap $env:RELEASE_TAG" `
+              --notes "See the assets below to download GitMap for macOS or Windows."
+          }
+          gh release upload $env:RELEASE_TAG $env:PORTABLE_ZIP --clobber
 
-      - name: Upload installers
-        if: github.ref_type != 'tag'
+      - name: Upload build artifacts
+        if: env.RELEASE_TAG == ''
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}

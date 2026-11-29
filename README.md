@@ -13,7 +13,7 @@ See [git_branch_lineage_visualizer_prd.md](./git_branch_lineage_visualizer_prd.m
 
 ## Portable Windows build
 
-Each release includes `GitMap_<version>_<arch>-portable.zip` next to the installers. Unzip it anywhere (a USB stick works) and run `GitMap.exe`; nothing is installed. The `portable.txt` file beside the executable makes GitMap keep its settings and browser data in a `data` folder next to it instead of the user profile, so the folder must be writable. It needs the WebView2 runtime, which ships with Windows 11 and current Windows 10.
+Pushing a `v*` tag builds `GitMap_<version>_x64-portable.zip` and attaches it to a draft release. The installers (macOS, Windows x64 and ARM64) and the ARM64 portable zip are built on demand: run the Release workflow by hand, pick the variants, and give the tag to attach them to that release. Unzip it anywhere (a USB stick works) and run `GitMap.exe`; nothing is installed. The `portable.txt` file beside the executable makes GitMap keep its settings and browser data in a `data` folder next to it instead of the user profile, so the folder must be writable. It needs the WebView2 runtime, which ships with Windows 11 and current Windows 10.
 
 ## Development
 
