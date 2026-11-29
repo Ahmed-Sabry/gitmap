@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useGitMapStore } from "../../store/useGitMapStore";
-import type { GraphPayload } from "../../types/gitmap";
+import type { GraphPayload, RepoSummary } from "../../types/gitmap";
 import { DateRangePicker } from "../DateRangePicker";
 import { toDateInput } from "../dateRange";
 import { FiltersPopover, Toolbar } from "../Toolbar";
@@ -74,6 +74,7 @@ describe("DateRangePicker", () => {
 
 describe("Toolbar", () => {
   it("drives the time window, sidebar and palette", () => {
+    useGitMapStore.setState({ summary: { repo_name: "gitmap" } as RepoSummary });
     render(<Toolbar onOpenRepo={() => {}} />);
 
     const windows = screen.getByRole("radiogroup", { name: "Time window" });
@@ -89,6 +90,11 @@ describe("Toolbar", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Search commits/ }));
     expect(useGitMapStore.getState().isPaletteOpen).toBe(true);
+  });
+
+  it("disables the sidebar toggle until a repository is open", () => {
+    render(<Toolbar onOpenRepo={() => {}} />);
+    expect(screen.getByRole("button", { name: "Toggle branch index" })).toBeDisabled();
   });
 
   it("leaves no preset checked for a custom range and drops the zoom controls", () => {

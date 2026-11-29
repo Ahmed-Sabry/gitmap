@@ -109,7 +109,8 @@ export function Toolbar({ onOpenRepo }: ToolbarProps) {
         <IconButton
           label="Toggle branch index"
           title={`Branch index (${MOD_KEY}B)`}
-          active={isSidebarOpen}
+          active={isSidebarOpen && summary !== null}
+          disabled={!summary}
           onClick={toggleSidebar}
         >
           <PanelLeft />
