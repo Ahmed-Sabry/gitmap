@@ -80,7 +80,8 @@ pub fn classify_graph(arena: &CommitArena, graph: &mut ReconstructedGraph, now_t
         let from_c = &graph.containers[edge.from_container];
         let to_c = &graph.containers[edge.to_container];
 
-        let is_sync = is_ancestor_container(edge.from_container, edge.to_container, &graph.containers)
+        let is_sync = edge.same_branch
+            || is_ancestor_container(edge.from_container, edge.to_container, &graph.containers)
             || (from_c.kind == BranchKind::Trunk && to_c.kind != BranchKind::Trunk);
 
         if is_sync {
@@ -162,6 +163,7 @@ pub fn classify_graph(arena: &CommitArena, graph: &mut ReconstructedGraph, now_t
                 merge_commit_idx: squash_idx,
                 merge_type: MergeType::SquashInferred,
                 is_inferred: true,
+                same_branch: false,
             });
         }
     }

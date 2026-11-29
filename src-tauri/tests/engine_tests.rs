@@ -632,3 +632,36 @@ fn branch_and_edge_ids_are_derived_from_commits_and_survive_reload() {
     engine.reload().unwrap();
     assert_eq!(ghost_id(&engine), before);
 }
+
+#[test]
+fn git_pull_merge_is_a_sync_of_the_same_branch_not_a_new_branch() {
+    let mut repo = FixtureRepo::new();
+    repo.commit_file("a.txt", "1\n", "init");
+    // Simulate a teammate's pushed commit (the "remote" side of a pull)...
+    repo.branch("remote-side");
+    let r1 = repo.commit_file("r.txt", "1\n", "teammate work");
+    // ...and local work on main, then a non-rebase `git pull`.
+    repo.checkout("main");
+    repo.commit_file("l.txt", "1\n", "local work");
+    let pull = repo.merge_no_ff("remote-side", "Merge branch 'main' of github.com:org/repo");
+    repo.delete_branch("remote-side");
+
+    let engine = RepoEngine::open("test".into(), &repo.path_str(), None, None).unwrap();
+    let payload = engine.build_graph_payload(&TimeWindow::All);
+
+    assert!(
+        !payload.branches.iter().any(|b| b.display_name == "main" && b.kind == BranchKind::Ghost),
+        "pulled commits must not appear as a second branch called 'main'"
+    );
+    let pulled = payload
+        .branches
+        .iter()
+        .find(|b| b.display_name == "main (pulled)")
+        .expect("pulled lane");
+    assert_eq!(pulled.commit_shas, vec![r1]);
+
+    let merge_node = payload.commits.iter().find(|c| c.sha == pull).unwrap();
+    assert_eq!(merge_node.merge_type, MergeType::SyncBackMerge);
+    let edge = payload.edges.iter().find(|e| e.merge_commit_sha == pull).unwrap();
+    assert_eq!(edge.merge_type, MergeType::SyncBackMerge);
+}

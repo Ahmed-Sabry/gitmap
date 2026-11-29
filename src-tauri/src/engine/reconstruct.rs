@@ -14,6 +14,9 @@ pub struct InternalEdge {
     pub merge_commit_idx: u32,
     pub merge_type: MergeType,
     pub is_inferred: bool,
+    /// The merge brought a branch's own remote work back into it (`git pull` without rebase),
+    /// so it is a sync, not an integration of another branch.
+    pub same_branch: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -73,14 +76,32 @@ struct GhostBuilder {
     worklist: VecDeque<usize>,
     in_worklist: Vec<bool>,
     processed_up_to: Vec<usize>,
+    remote_refs: HashSet<String>,
+}
+
+/// True if `name` (recovered from a merge message) names `container` itself, either directly
+/// or as the remote-tracking twin of one of its refs (`origin/main` for `main`).
+fn names_container(name: &str, container: &InternalContainer, remote_refs: &HashSet<String>) -> bool {
+    container.display_name == name
+        || container.refs.iter().any(|r| {
+            r == name
+                || (remote_refs.contains(r)
+                    && r.split_once('/').is_some_and(|(_, short)| short == name))
+        })
 }
 
 impl GhostBuilder {
-    fn new(initial_containers: usize) -> Self {
+    fn new(initial_containers: usize, arena: &CommitArena) -> Self {
         Self {
             worklist: (0..initial_containers).collect(),
             in_worklist: vec![true; initial_containers],
             processed_up_to: vec![0; initial_containers],
+            remote_refs: arena
+                .refs
+                .remote_branches
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect(),
         }
     }
 
@@ -136,7 +157,7 @@ impl GhostBuilder {
         pk_idx: u32,
     ) {
         // Ids are built from commit SHAs so they stay the same across reloads.
-        let edge = |from_container: usize| InternalEdge {
+        let edge = |from_container: usize, same_branch: bool| InternalEdge {
             id: format!(
                 "edge:{}:{}",
                 arena.commits[m_idx as usize].sha, arena.commits[pk_idx as usize].sha
@@ -147,11 +168,12 @@ impl GhostBuilder {
             merge_commit_idx: m_idx,
             merge_type: MergeType::ForwardMerge,
             is_inferred: false,
+            same_branch,
         };
 
         if let Some(pk_owner) = owner[pk_idx as usize] {
             if pk_owner != c_idx {
-                edges.push(edge(pk_owner));
+                edges.push(edge(pk_owner, false));
                 if containers[pk_owner].direct_merge_commit_idx.is_none()
                     && containers[pk_owner].kind != BranchKind::Trunk
                 {
@@ -175,12 +197,22 @@ impl GhostBuilder {
             .unwrap_or(&merge_commit.summary);
         let recovered = recover_branch_name(merge_msg, &arena.commits[pk_idx as usize].sha);
 
+        // "Merge branch 'main' of github.com:org/repo" into main: the P2 side is the same
+        // branch's remote work, not a separate (deleted) branch.
+        let same_branch = recovered.source == NameSource::MergeMessage
+            && names_container(&recovered.name, &containers[c_idx], &self.remote_refs);
+        let display_name = if same_branch {
+            format!("{} (pulled)", recovered.name)
+        } else {
+            recovered.name
+        };
+
         // Continue an existing ghost branch with the same name (branch merged repeatedly)
         if let Some(f_idx) = fork_idx
             && let Some(f_owner) = owner[f_idx as usize]
             && containers[f_owner].kind == BranchKind::Ghost
             && containers[f_owner].tip_commit_idx == f_idx
-            && containers[f_owner].display_name == recovered.name
+            && containers[f_owner].display_name == display_name
         {
             for &idx in &chain {
                 owner[idx as usize] = Some(f_owner);
@@ -190,7 +222,7 @@ impl GhostBuilder {
             ghost.tip_commit_idx = pk_idx;
             ghost.direct_merge_commit_idx = Some(m_idx);
             ghost.target_container = Some(c_idx);
-            edges.push(edge(f_owner));
+            edges.push(edge(f_owner, same_branch));
             self.requeue(f_owner);
             return;
         }
@@ -203,7 +235,7 @@ impl GhostBuilder {
         containers.push(InternalContainer {
             // The first merged tip uniquely identifies the ghost (each commit has one owner)
             id: format!("ghost:{}", arena.commits[pk_idx as usize].sha),
-            display_name: recovered.name,
+            display_name,
             kind: BranchKind::Ghost,
             status: BranchStatus::MergedAndDeleted,
             name_source: recovered.source,
@@ -217,7 +249,7 @@ impl GhostBuilder {
             commit_indices: chain,
             target_hint: recovered.target_hint,
         });
-        edges.push(edge(g_idx));
+        edges.push(edge(g_idx, same_branch));
         self.enqueue_new(g_idx);
     }
 }
@@ -310,7 +342,7 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
     }
 
     // 3. Ghost branch reconstruction: follow P2..Pn of every merge on every container
-    let mut ghosts = GhostBuilder::new(containers.len());
+    let mut ghosts = GhostBuilder::new(containers.len(), arena);
     ghosts.drain(arena, &mut owner, &mut containers, &mut edges);
 
     // 4. Detached / leftover unclaimed commits (e.g. reachable only from tags or a detached
