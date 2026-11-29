@@ -28,7 +28,7 @@ fn reconstructs_deleted_feature_branch_and_lineage() {
         .expect("ghost branch recovered");
     assert_eq!(ghost.kind, BranchKind::Ghost);
     assert_eq!(ghost.status, BranchStatus::MergedAndDeleted);
-    assert_eq!(ghost.commit_shas, vec![c1.clone(), c2.clone()]);
+    assert_eq!(payload.branch_commit_shas(ghost), vec![c1.clone(), c2.clone()]);
     assert_eq!(ghost.fork_commit_sha.as_deref(), Some(base.as_str()));
     assert_eq!(ghost.direct_merge_commit_sha.as_deref(), Some(merge_sha.as_str()));
 
@@ -158,8 +158,8 @@ fn layout_places_parents_strictly_left_of_children_and_no_overlaps() {
         .collect();
 
     for c in &payload.commits {
-        for p in &c.parent_shas {
-            let p_col = col_by_sha[p.as_str()];
+        for p in c.parents.iter().map(|&p| payload.sha(p)) {
+            let p_col = col_by_sha[p];
             assert!(
                 p_col < c.column,
                 "parent {} (col {}) must be strictly left of {} (col {})",
@@ -447,7 +447,7 @@ fn tag_only_history_forms_one_detached_chain_newest_first() {
         .filter(|b| b.kind == BranchKind::Detached)
         .collect();
     assert_eq!(detached.len(), 1, "tag-only chain must be a single lane");
-    assert_eq!(detached[0].commit_shas, vec![e1, e2, e3.clone()]);
+    assert_eq!(payload.branch_commit_shas(detached[0]), vec![e1, e2, e3.clone()]);
     assert_eq!(detached[0].tip_commit_sha, e3);
 }
 
@@ -474,9 +474,9 @@ fn merges_inside_detached_history_reconstruct_ghosts() {
         .find(|b| b.display_name == "experiment-sub")
         .expect("ghost recovered from merge on a detached chain");
     assert_eq!(ghost.kind, BranchKind::Ghost);
-    assert_eq!(ghost.commit_shas, vec![s1]);
+    assert_eq!(payload.branch_commit_shas(ghost), vec![s1]);
     assert_eq!(ghost.direct_merge_commit_sha.as_deref(), Some(merge.as_str()));
-    assert!(payload.edges.iter().any(|e| e.merge_commit_sha == merge));
+    assert!(payload.edges.iter().any(|e| payload.edge_merge_sha(e) == merge));
 }
 
 #[test]
@@ -658,11 +658,11 @@ fn git_pull_merge_is_a_sync_of_the_same_branch_not_a_new_branch() {
         .iter()
         .find(|b| b.display_name == "main (pulled)")
         .expect("pulled lane");
-    assert_eq!(pulled.commit_shas, vec![r1]);
+    assert_eq!(payload.branch_commit_shas(pulled), vec![r1]);
 
     let merge_node = payload.commits.iter().find(|c| c.sha == pull).unwrap();
     assert_eq!(merge_node.merge_type, MergeType::SyncBackMerge);
-    let edge = payload.edges.iter().find(|e| e.merge_commit_sha == pull).unwrap();
+    let edge = payload.edges.iter().find(|e| payload.edge_merge_sha(e) == pull).unwrap();
     assert_eq!(edge.merge_type, MergeType::SyncBackMerge);
 }
 
