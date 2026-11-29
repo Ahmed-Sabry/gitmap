@@ -1,224 +1,331 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ChevronDown,
   FolderOpen,
   Moon,
+  PanelLeft,
   Search,
   Settings2,
+  SlidersHorizontal,
   Sun,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { HAS_OVERLAY_TITLEBAR, MOD_KEY } from "../platform";
 import { useGitMapStore } from "../store/useGitMapStore";
+import type { DeclutterFilters, TimeWindow } from "../types/gitmap";
 import { DateRangePicker } from "./DateRangePicker";
-import type { TimeWindow } from "../types/gitmap";
+import { IconButton } from "./ui/IconButton";
+import { Kbd } from "./ui/Kbd";
+import { Popover } from "./ui/Popover";
+import { SegmentedControl, type SegmentedOption } from "./ui/SegmentedControl";
+import { buttonClass, cx, FOCUS_RING } from "./ui/styles";
 
 interface ToolbarProps {
   onOpenRepo: () => void;
 }
 
-const TIME_WINDOWS: { id: TimeWindow["kind"]; label: string; value: TimeWindow }[] = [
-  { id: "days30", label: "30D", value: { kind: "days30" } },
-  { id: "months3", label: "3M", value: { kind: "months3" } },
-  { id: "year1", label: "1Y", value: { kind: "year1" } },
-  { id: "all", label: "All", value: { kind: "all" } },
+type PresetKind = Exclude<TimeWindow["kind"], "custom">;
+
+const TIME_WINDOWS: readonly SegmentedOption<PresetKind>[] = [
+  { value: "days30", label: "30D", title: "Last 30 days" },
+  { value: "months3", label: "3M", title: "Last 3 months" },
+  { value: "year1", label: "1Y", title: "Last year" },
+  { value: "all", label: "All", title: "All history" },
 ];
 
+export const DECLUTTER_FILTERS: readonly {
+  key: keyof DeclutterFilters;
+  label: string;
+  hint: string;
+}[] = [
+  {
+    key: "groupLinear",
+    label: "Group linear runs",
+    hint: "Fold long branches down to their first and last commits",
+  },
+  {
+    key: "hideSyncMerges",
+    label: "Hide sync merges",
+    hint: "Drop trunk-into-branch catch-up merges",
+  },
+  {
+    key: "hideStale",
+    label: "Hide stale branches",
+    hint: "Leave out branches idle for 90+ days",
+  },
+];
+
+const SECTION_LABEL =
+  "px-2 pt-1.5 pb-1 font-mono text-[9.5px] font-medium tracking-[0.12em] text-ink-muted uppercase";
+
+/**
+ * True while the macOS traffic lights are drawn over the toolbar. They hide in fullscreen, so
+ * the inset reserved for them goes too.
+ */
+function useTrafficLightInset(): boolean {
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    if (!HAS_OVERLAY_TITLEBAR) return;
+    const win = getCurrentWindow();
+    const sync = () => {
+      win.isFullscreen().then(setFullscreen, () => {});
+    };
+    sync();
+    const unlisten = win.onResized(sync);
+    return () => {
+      void unlisten.then((fn) => fn());
+    };
+  }, []);
+  return HAS_OVERLAY_TITLEBAR && !fullscreen;
+}
+
+/**
+ * The slim 40px instrument bar. On macOS it doubles as the window titlebar: the bar and its
+ * empty cells carry `data-tauri-drag-region` (Tauri only drags from the element under the
+ * pointer, so each blank wrapper needs it), while the controls inside stay clickable.
+ */
 export function Toolbar({ onOpenRepo }: ToolbarProps) {
   const summary = useGitMapStore((s) => s.summary);
-  const recentRepos = useGitMapStore((s) => s.recentRepos);
-  const openRepository = useGitMapStore((s) => s.openRepository);
   const timeWindow = useGitMapStore((s) => s.timeWindow);
   const setTimeWindow = useGitMapStore((s) => s.setTimeWindow);
-  const filters = useGitMapStore((s) => s.filters);
-  const toggleFilter = useGitMapStore((s) => s.toggleFilter);
-  const zoomPercent = useGitMapStore((s) => s.zoomPercent);
-  const setZoomPercent = useGitMapStore((s) => s.setZoomPercent);
   const setPaletteOpen = useGitMapStore((s) => s.setPaletteOpen);
   const setTrunkSettingsOpen = useGitMapStore((s) => s.setTrunkSettingsOpen);
   const theme = useGitMapStore((s) => s.theme);
   const toggleTheme = useGitMapStore((s) => s.toggleTheme);
+  const isSidebarOpen = useGitMapStore((s) => s.isSidebarOpen);
+  const toggleSidebar = useGitMapStore((s) => s.toggleSidebar);
 
-  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const trafficLightInset = useTrafficLightInset();
 
   return (
-    <header className="relative z-20 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3">
-      {/* Repo Quick-Switcher */}
-      <div className="relative flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setSwitcherOpen((o) => !o)}
-          className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-800"
+    <header
+      data-tauri-drag-region
+      className={cx(
+        "relative z-20 grid h-10 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)] items-center gap-3 border-b border-hairline bg-surface pr-2",
+        trafficLightInset ? "pl-[78px]" : "pl-2",
+      )}
+    >
+      <div data-tauri-drag-region className="flex min-w-0 items-center gap-1">
+        <IconButton
+          label="Toggle branch index"
+          title={`Branch index (${MOD_KEY}B)`}
+          active={isSidebarOpen}
+          onClick={toggleSidebar}
         >
-          <FolderOpen className="h-3.5 w-3.5 text-sky-400" />
-          <span className="max-w-[160px] truncate">
-            {summary ? summary.repo_name : "Open Repository"}
-          </span>
-          <ChevronDown className="h-3 w-3 text-slate-400" />
-        </button>
-
-        {switcherOpen && (
-          <div className="absolute top-10 left-0 z-30 w-72 rounded-lg border border-slate-700 bg-slate-900 p-1.5 shadow-xl">
-            <button
-              type="button"
-              onClick={() => {
-                setSwitcherOpen(false);
-                onOpenRepo();
-              }}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-sky-300 hover:bg-slate-800"
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-              Open Local Folder...
-            </button>
-            {recentRepos.length > 0 && (
-              <div className="mt-1 border-t border-slate-800 pt-1">
-                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                  Recent
-                </div>
-                {recentRepos.map((r) => (
-                  <button
-                    key={r.path}
-                    type="button"
-                    onClick={() => {
-                      setSwitcherOpen(false);
-                      void openRepository(r.path);
-                    }}
-                    className="flex w-full flex-col rounded-md px-2.5 py-1.5 text-left hover:bg-slate-800"
-                  >
-                    <span className="text-xs font-medium text-slate-200">
-                      {r.name}
-                    </span>
-                    <span className="truncate font-mono text-[10px] text-slate-500">
-                      {r.path}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
+          <PanelLeft />
+        </IconButton>
+        <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-hairline-strong" />
+        <RepoSwitcher onOpenRepo={onOpenRepo} />
         {summary && (
-          <button
-            type="button"
+          <IconButton
+            label="Trunk branch patterns"
             onClick={() => setTrunkSettingsOpen(true)}
-            title="Trunk branch patterns"
-            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
           >
-            <Settings2 className="h-3.5 w-3.5" />
-          </button>
+            <Settings2 />
+          </IconButton>
         )}
       </div>
 
-      {/* Search trigger */}
       <button
         type="button"
         onClick={() => setPaletteOpen(true)}
-        className="flex w-72 items-center justify-between rounded-md border border-slate-700 bg-slate-950/70 px-2.5 py-1 text-xs text-slate-400 hover:border-slate-600 hover:text-slate-200"
+        className={cx(
+          "flex h-7 w-[clamp(180px,26vw,340px)] items-center gap-2 rounded-[6px] border border-hairline bg-canvas/60 pr-1 pl-2.5 text-[11px] text-ink-muted transition-colors",
+          "hover:border-hairline-strong hover:text-ink-secondary",
+          FOCUS_RING,
+        )}
       >
-        <span className="flex items-center gap-2">
-          <Search className="h-3.5 w-3.5" />
-          Search SHA, branch, PR #, author...
-        </span>
-        <kbd className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-          ⌘K
-        </kbd>
+        <Search className="h-3.5 w-3.5 shrink-0" />
+        <span className="flex-1 truncate text-left">Search commits, branches, authors…</span>
+        <Kbd keys={[MOD_KEY, "K"]} />
       </button>
 
-      {/* Right Controls: Declutter + Time Window + Zoom + Theme */}
-      <div className="flex items-center gap-2">
-        <div className="hidden items-center gap-1 rounded-md border border-slate-800 bg-slate-950/60 p-0.5 xl:flex">
-          <button
-            type="button"
-            onClick={() => toggleFilter("groupLinear")}
-            className={`rounded px-2 py-1 text-[11px] font-medium transition ${
-              filters.groupLinear
-                ? "bg-sky-500/20 text-sky-300"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            Group linear
-          </button>
-          <button
-            type="button"
-            onClick={() => toggleFilter("hideSyncMerges")}
-            className={`rounded px-2 py-1 text-[11px] font-medium transition ${
-              filters.hideSyncMerges
-                ? "bg-sky-500/20 text-sky-300"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            Hide sync
-          </button>
-          <button
-            type="button"
-            onClick={() => toggleFilter("hideStale")}
-            className={`rounded px-2 py-1 text-[11px] font-medium transition ${
-              filters.hideStale
-                ? "bg-sky-500/20 text-sky-300"
-                : "text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            Hide stale
-          </button>
-        </div>
-
-        <div className="flex items-center rounded-md border border-slate-800 bg-slate-950 p-0.5">
-          {TIME_WINDOWS.map((tw) => {
-            const active = timeWindow.kind === tw.id;
-            return (
-              <button
-                key={tw.id}
-                type="button"
-                onClick={() => void setTimeWindow(tw.value)}
-                className={`rounded px-2 py-1 text-[11px] font-medium transition ${
-                  active
-                    ? "bg-sky-500/20 text-sky-300"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                {tw.label}
-              </button>
-            );
-          })}
-          <DateRangePicker />
-        </div>
-
-        <div className="flex items-center gap-0.5 rounded-md border border-slate-800 bg-slate-950 px-1 py-0.5">
-          <button
-            type="button"
-            onClick={() => setZoomPercent(zoomPercent - 15)}
-            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-            aria-label="Zoom out"
-          >
-            <ZoomOut className="h-3.5 w-3.5" />
-          </button>
-          <span className="w-10 text-center text-[11px] font-medium text-slate-300">
-            {zoomPercent}%
-          </span>
-          <button
-            type="button"
-            onClick={() => setZoomPercent(zoomPercent + 15)}
-            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-            aria-label="Zoom in"
-          >
-            <ZoomIn className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        <button
-          type="button"
+      <div data-tauri-drag-region className="flex items-center justify-end gap-1.5">
+        <SegmentedControl
+          label="Time window"
+          options={TIME_WINDOWS}
+          value={timeWindow.kind === "custom" ? null : timeWindow.kind}
+          onChange={(kind) => void setTimeWindow({ kind })}
+        />
+        <DateRangePicker />
+        <span aria-hidden className="mx-0.5 h-4 w-px bg-hairline-strong" />
+        <FiltersPopover />
+        <IconButton
+          label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
           onClick={toggleTheme}
-          title="Toggle light / dark theme"
-          className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
         >
-          {theme === "dark" ? (
-            <Sun className="h-3.5 w-3.5" />
-          ) : (
-            <Moon className="h-3.5 w-3.5" />
-          )}
-        </button>
+          {theme === "dark" ? <Sun /> : <Moon />}
+        </IconButton>
       </div>
     </header>
+  );
+}
+
+function RepoSwitcher({ onOpenRepo }: { onOpenRepo: () => void }) {
+  const summary = useGitMapStore((s) => s.summary);
+  const recentRepos = useGitMapStore((s) => s.recentRepos);
+  const openRepository = useGitMapStore((s) => s.openRepository);
+
+  return (
+    <Popover
+      label="Repositories"
+      className="min-w-0"
+      panelClassName="w-80 p-1"
+      trigger={(props, open) => (
+        <button
+          type="button"
+          {...props}
+          className={cx(
+            "inline-flex h-7 min-w-0 max-w-[240px] items-center gap-1.5 rounded-[5px] px-2 text-[12px] font-medium text-ink transition-colors hover:bg-hover",
+            open && "bg-hover",
+            FOCUS_RING,
+          )}
+        >
+          <FolderOpen className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+          <span className="truncate">{summary ? summary.repo_name : "Open repository"}</span>
+          <ChevronDown className="h-3 w-3 shrink-0 text-ink-muted" />
+        </button>
+      )}
+    >
+      {(close) => (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              close();
+              onOpenRepo();
+            }}
+            className={cx(buttonClass("ghost"), "w-full justify-start px-2 text-ink")}
+          >
+            <FolderOpen className="h-3.5 w-3.5 text-ink-muted" />
+            Open local folder…
+          </button>
+          {recentRepos.length > 0 && (
+            <div className="mt-1 border-t border-hairline pt-1">
+              <div className={SECTION_LABEL}>Recent</div>
+              {recentRepos.map((r) => {
+                const current = r.path === summary?.repo_path;
+                return (
+                  <button
+                    key={r.path}
+                    type="button"
+                    aria-current={current || undefined}
+                    onClick={() => {
+                      close();
+                      if (!current) void openRepository(r.path);
+                    }}
+                    className={cx(
+                      "flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left transition-colors hover:bg-hover",
+                      FOCUS_RING,
+                    )}
+                  >
+                    <span
+                      aria-hidden
+                      className={cx(
+                        "h-1.5 w-1.5 shrink-0 rounded-full",
+                        current ? "bg-accent" : "bg-transparent",
+                      )}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[12px] font-medium text-ink">
+                        {r.name}
+                      </span>
+                      <span className="block truncate font-mono text-[10px] text-ink-muted">
+                        {r.path}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+    </Popover>
+  );
+}
+
+export function FiltersPopover() {
+  const filters = useGitMapStore((s) => s.filters);
+  const toggleFilter = useGitMapStore((s) => s.toggleFilter);
+  const activeKeys = DECLUTTER_FILTERS.filter((f) => filters[f.key]).map((f) => f.key);
+
+  return (
+    <Popover
+      label="Declutter filters"
+      align="end"
+      panelClassName="w-72 p-1"
+      trigger={(props, open) => (
+        <button
+          type="button"
+          {...props}
+          aria-label={
+            activeKeys.length > 0 ? `Filters, ${activeKeys.length} active` : "Filters"
+          }
+          className={cx(
+            "inline-flex h-7 items-center gap-1.5 rounded-[5px] px-2 text-[11px] font-medium transition-colors hover:bg-hover hover:text-ink",
+            activeKeys.length > 0 || open ? "text-ink" : "text-ink-secondary",
+            open && "bg-hover",
+            FOCUS_RING,
+          )}
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          Filters
+          {activeKeys.length > 0 && (
+            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-[3px] bg-accent/15 px-1 font-mono text-[10px] leading-none text-accent">
+              {activeKeys.length}
+            </span>
+          )}
+        </button>
+      )}
+    >
+      <div className="flex items-center justify-between">
+        <div className={SECTION_LABEL}>Declutter</div>
+        {activeKeys.length > 0 && (
+          <button
+            type="button"
+            onClick={() => activeKeys.forEach(toggleFilter)}
+            className={cx(buttonClass("ghost"), "h-6 px-2 text-[10.5px]")}
+          >
+            Reset
+          </button>
+        )}
+      </div>
+      {DECLUTTER_FILTERS.map((f) => {
+        const on = filters[f.key];
+        return (
+          <button
+            key={f.key}
+            type="button"
+            role="switch"
+            aria-checked={on}
+            onClick={() => toggleFilter(f.key)}
+            className={cx(
+              "flex w-full items-start gap-2.5 rounded-[5px] px-2 py-1.5 text-left transition-colors hover:bg-hover",
+              FOCUS_RING,
+            )}
+          >
+            <span
+              aria-hidden
+              className={cx(
+                "mt-px inline-flex h-3.5 w-6 shrink-0 items-center rounded-full border p-px transition-colors",
+                on ? "border-accent bg-accent" : "border-hairline-strong bg-canvas",
+              )}
+            >
+              <span
+                className={cx(
+                  "h-2.5 w-2.5 rounded-full transition-transform duration-150",
+                  on ? "translate-x-2.5 bg-elevated" : "bg-ink-muted",
+                )}
+              />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[12px] leading-4 text-ink">{f.label}</span>
+              <span className="block text-[11px] leading-4 text-ink-muted">{f.hint}</span>
+            </span>
+          </button>
+        );
+      })}
+    </Popover>
   );
 }

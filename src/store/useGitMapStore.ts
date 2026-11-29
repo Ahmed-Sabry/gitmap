@@ -98,6 +98,8 @@ interface GitMapState {
   searchHits: SearchHit[];
   isPaletteOpen: boolean;
   isTrunkSettingsOpen: boolean;
+  /** The branch index rail on the left; collapsed with ⌘B to give the map the full width. */
+  isSidebarOpen: boolean;
   theme: "dark" | "light";
   loading: boolean;
   error: string | null;
@@ -120,6 +122,7 @@ interface GitMapState {
   setTrunkPatterns: (patterns: string[]) => Promise<void>;
   loadFileDiff: (sha: string, path: string) => Promise<void>;
   toggleTheme: () => void;
+  toggleSidebar: () => void;
   clearError: () => void;
   clearNotice: () => void;
 }
@@ -151,6 +154,7 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   searchHits: [],
   isPaletteOpen: false,
   isTrunkSettingsOpen: false,
+  isSidebarOpen: true,
   theme: "dark",
   loading: false,
   error: null,
@@ -421,6 +425,8 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   toggleTheme: () => {
     set({ theme: get().theme === "dark" ? "light" : "dark" });
   },
+
+  toggleSidebar: () => set({ isSidebarOpen: !get().isSidebarOpen }),
 
   clearError: () => set({ error: null }),
   clearNotice: () => set({ notice: null }),
