@@ -1,6 +1,7 @@
 import { Clock, FolderGit2, Maximize2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildSceneGeometry } from "../canvas/layoutGeometry";
+import { getMinimapTransform, minimapToWorld } from "../canvas/layers/minimap";
 import {
   hitTestBranch,
   hitTestCommit,
@@ -15,6 +16,7 @@ import {
   zoomAtPoint,
 } from "../canvas/viewport";
 import { useGitMapStore } from "../store/useGitMapStore";
+import { FONT_MONO, FONT_SANS } from "../theme/canvasTheme";
 
 interface BranchCanvasProps {
   onOpenRepo: () => void;
@@ -22,6 +24,11 @@ interface BranchCanvasProps {
 
 const MINIMAP_W = 196;
 const MINIMAP_H = 112;
+const CANVAS_FONTS = [
+  `400 11px ${FONT_SANS}`,
+  `600 11px ${FONT_SANS}`,
+  `500 10px ${FONT_MONO}`,
+];
 
 export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   const graph = useGitMapStore((s) => s.graph);
@@ -50,6 +57,22 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   const [hoveredCommitSha, setHoveredCommitSha] = useState<string | null>(null);
   const [hoveredBranchId, setHoveredBranchId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  // Bumped once the bundled faces are ready: canvas text never re-renders on its own when a
+  // webfont arrives, so the first frames would otherwise keep the fallback face.
+  const [fontEpoch, setFontEpoch] = useState(0);
+
+  useEffect(() => {
+    if (!document.fonts) return;
+    let cancelled = false;
+    void Promise.all(
+      CANVAS_FONTS.map((f) => document.fonts.load(f).catch(() => [])),
+    ).then(() => {
+      if (!cancelled) setFontEpoch((n) => n + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const dragRef = useRef<{
     active: boolean;
@@ -176,6 +199,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     hoveredCommitSha,
     hoveredBranchId,
     lineage,
+    fontEpoch,
   ]);
 
   // Wheel pan + pinch zoom
@@ -290,18 +314,9 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
 
   const handleMinimapClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-    const bounds = scene.worldBounds;
-    const scale = Math.min(
-      (MINIMAP_W - 12) / Math.max(1, bounds.width),
-      (MINIMAP_H - 12) / Math.max(1, bounds.height),
-    );
-    const offsetX = (MINIMAP_W - bounds.width * scale) / 2;
-    const offsetY = (MINIMAP_H - bounds.height * scale) / 2;
-    const wx = (mx - offsetX) / scale;
-    const wy = (my - offsetY) / scale;
-    setVp((prev) => centerOnWorldPoint(prev, wx, wy, size.width, size.height));
+    const t = getMinimapTransform(scene.worldBounds, MINIMAP_W, MINIMAP_H);
+    const w = minimapToWorld(t, e.clientX - rect.left, e.clientY - rect.top);
+    setVp((prev) => centerOnWorldPoint(prev, w.x, w.y, size.width, size.height));
   };
 
   // Keyboard navigation along branch commits, fork parent, merge target
