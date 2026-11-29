@@ -209,7 +209,7 @@ export function Toolbar({ onOpenRepo }: ToolbarProps) {
         <button
           type="button"
           onClick={toggleTheme}
-          title="Toggle canvas theme"
+          title="Toggle light / dark theme"
           className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
         >
           {theme === "dark" ? (

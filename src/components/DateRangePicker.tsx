@@ -85,7 +85,7 @@ export function DateRangePicker() {
                 min={repoMin}
                 max={repoMax}
                 onChange={(e) => setFromValue(e.target.value)}
-                className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 [color-scheme:dark]"
+                className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100"
               />
             </label>
             <label className="flex items-center justify-between gap-2 text-xs text-slate-300">
@@ -96,7 +96,7 @@ export function DateRangePicker() {
                 min={repoMin}
                 max={repoMax}
                 onChange={(e) => setToValue(e.target.value)}
-                className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 [color-scheme:dark]"
+                className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100"
               />
             </label>
             {"error" in parsed && (
