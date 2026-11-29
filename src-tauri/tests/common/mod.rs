@@ -10,14 +10,30 @@ use tempfile::TempDir;
 /// commit SHAs and ordering are reproducible across runs.
 pub struct FixtureRepo {
     pub dir: TempDir,
+    /// The repository's working tree: the tempdir itself, or a named folder inside it.
+    root: PathBuf,
     tick: i64,
 }
 
 impl FixtureRepo {
     pub fn new() -> Self {
         let dir = TempDir::new().expect("create tempdir");
+        let root = dir.path().to_path_buf();
+        Self::init(dir, root)
+    }
+
+    /// A repository in a folder called `name`, so its repository name is predictable.
+    pub fn new_named(name: &str) -> Self {
+        let dir = TempDir::new().expect("create tempdir");
+        let root = dir.path().join(name);
+        std::fs::create_dir_all(&root).expect("create repo folder");
+        Self::init(dir, root)
+    }
+
+    fn init(dir: TempDir, root: PathBuf) -> Self {
         let repo = Self {
             dir,
+            root,
             tick: 1_700_000_000,
         };
         repo.git(&["init", "-b", "main"]);
@@ -27,16 +43,16 @@ impl FixtureRepo {
     }
 
     pub fn path(&self) -> &Path {
-        self.dir.path()
+        self.root.as_path()
     }
 
     pub fn path_str(&self) -> String {
-        self.dir.path().to_string_lossy().to_string()
+        self.root.as_path().to_string_lossy().to_string()
     }
 
     pub fn git(&self, args: &[&str]) -> String {
         let output = Command::new("git")
-            .current_dir(self.dir.path())
+            .current_dir(self.root.as_path())
             .args(args)
             .output()
             .expect("run git command");
@@ -53,7 +69,7 @@ impl FixtureRepo {
 
     pub fn commit_file(&mut self, rel_path: &str, content: &str, message: &str) -> String {
         self.tick += 60;
-        let full_path: PathBuf = self.dir.path().join(rel_path);
+        let full_path: PathBuf = self.root.as_path().join(rel_path);
         if let Some(parent) = full_path.parent() {
             std::fs::create_dir_all(parent).expect("create parent dirs");
         }
@@ -61,7 +77,7 @@ impl FixtureRepo {
         self.git(&["add", rel_path]);
         let ts = format!("{} +0000", self.tick);
         let output = Command::new("git")
-            .current_dir(self.dir.path())
+            .current_dir(self.root.as_path())
             .env("GIT_AUTHOR_DATE", &ts)
             .env("GIT_COMMITTER_DATE", &ts)
             .args(["commit", "-m", message])
@@ -92,7 +108,7 @@ impl FixtureRepo {
         self.tick += 60;
         let ts = format!("{} +0000", self.tick);
         let output = Command::new("git")
-            .current_dir(self.dir.path())
+            .current_dir(self.root.as_path())
             .env("GIT_AUTHOR_DATE", &ts)
             .env("GIT_COMMITTER_DATE", &ts)
             .args(["merge", "--no-ff", "-m", message])

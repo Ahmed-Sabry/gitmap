@@ -23,6 +23,7 @@ import { useGitMapStore } from "../store/useGitMapStore";
 import { CanvasHud } from "./CanvasHud";
 import { EmptyState } from "./EmptyState";
 import { FONT_MONO, FONT_SANS } from "../theme/canvasTheme";
+import { publishCanvasProbe } from "../e2e/canvasProbe";
 
 interface BranchCanvasProps {
   onOpenRepo: () => void;
@@ -202,6 +203,34 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
         lineage: spotlight.lineage,
         spotlightProgress: spotlight.progress,
       });
+      if (import.meta.env.MODE === "e2e") {
+        const toPage = (wx: number, wy: number) => {
+          const rect = canvas.getBoundingClientRect();
+          const s = worldToScreen(vp, wx, wy);
+          return { x: rect.left + s.x, y: rect.top + s.y };
+        };
+        publishCanvasProbe({
+          viewport: vp,
+          size,
+          commitPoint: (sha) => {
+            const pc = scene.commitBySha.get(sha);
+            return pc ? toPage(pc.x, pc.y) : null;
+          },
+          commitShas: () => scene.commits.map((c) => c.commit.sha),
+          laneIds: () => scene.branches.map((b) => b.branch.id),
+          lanePoint: (id) => {
+            const pb = scene.branchById.get(id);
+            if (!pb) return null;
+            const first = scene.commits.find((c) => c.commit.owning_branch_id === id);
+            // Midway between the lane's start and its first commit, or its band's centre.
+            const y = pb.rect.y + pb.rect.height / 2;
+            const x = first ? Math.max(pb.rect.x + 4, first.x - 24) : pb.rect.x + pb.rect.width / 2;
+            return toPage(x, y);
+          },
+          hovered: { commitSha: hoveredCommitSha, branchId: hoveredBranchId },
+          frames: (window.__gitmapCanvas?.frames ?? 0) + 1,
+        });
+      }
 
       const mini = minimapRef.current;
       if (mini) {
