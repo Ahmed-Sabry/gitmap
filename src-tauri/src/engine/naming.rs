@@ -117,6 +117,11 @@ pub fn recover_branch_name(message: &str, fallback_sha: &str) -> RecoveredBranch
 }
 
 /// Checks if a single-parent commit looks like a squash-merged PR/MR.
+///
+/// Only explicit conventions count: a `(#123)` / `(!123)` suffix on the subject (GitHub,
+/// GitLab), or git's own "Squashed commit of the following:" body. Returns `Some(0)` for a
+/// squash without a PR number. Bullet lists alone are not a signal: hand-written commits
+/// use them all the time.
 pub fn detect_squash_pr(summary: &str, full_message: Option<&str>) -> Option<u64> {
     if let Some(caps) = SQUASH_PR_RE.captures(summary.trim()) {
         return caps.get(1).and_then(|m| m.as_str().parse::<u64>().ok());
@@ -124,21 +129,8 @@ pub fn detect_squash_pr(summary: &str, full_message: Option<&str>) -> Option<u64
     if let Some(caps) = MR_SUFFIX_RE.captures(summary.trim()) {
         return caps.get(1).and_then(|m| m.as_str().parse::<u64>().ok());
     }
-    if let Some(msg) = full_message {
-        if msg.contains("Squashed commit of the following:") {
-            return Some(0);
-        }
-        let bullet_count = msg
-            .lines()
-            .skip(1)
-            .filter(|l| {
-                let t = l.trim_start();
-                t.starts_with("* ") || t.starts_with("- ")
-            })
-            .count();
-        if bullet_count >= 2 {
-            return Some(0);
-        }
+    if full_message.is_some_and(|msg| msg.contains("Squashed commit of the following:")) {
+        return Some(0);
     }
     None
 }
@@ -202,9 +194,17 @@ mod tests {
         assert_eq!(
             detect_squash_pr(
                 "feat: big change",
-                Some("feat: big change\n\n* commit 1\n* commit 2\n")
+                Some("feat: big change\n\nSquashed commit of the following:\n\ncommit abc\n")
             ),
             Some(0)
+        );
+        // A bullet-list body on its own is an ordinary commit
+        assert_eq!(
+            detect_squash_pr(
+                "feat: big change",
+                Some("feat: big change\n\n* commit 1\n* commit 2\n")
+            ),
+            None
         );
         assert_eq!(detect_squash_pr("chore: update readme", None), None);
     }

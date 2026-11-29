@@ -223,16 +223,8 @@ pub fn load_repository(path: &str, max_commits: Option<usize>) -> Result<CommitA
             .map(|m| m.summary().to_string())
             .unwrap_or_else(|_| raw_msg.lines().next().unwrap_or("").trim_end().to_string());
 
-        // Keep full message in memory for merge commits or squash-like commits
-        let has_bullets = raw_msg.lines().skip(1).any(|l| {
-            let t = l.trim_start();
-            t.starts_with("* ") || t.starts_with("- ")
-        });
-        let keep_full = is_merge
-            || raw_msg.contains("Squashed commit")
-            || has_bullets
-            || summary.contains("(#")
-            || summary.contains("(!");
+        // Keep the full message in memory only where naming / squash detection needs it
+        let keep_full = is_merge || raw_msg.contains("Squashed commit of the following:");
         let full_message = if keep_full { Some(raw_msg) } else { None };
 
         id_to_idx.insert(id, idx);
