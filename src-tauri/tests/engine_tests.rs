@@ -592,3 +592,43 @@ fn staleness_is_measured_against_the_reference_time() {
     // Fixture commits are from 2023, so against the wall clock the branch is stale
     assert_eq!(status_at(None), BranchStatus::Stale);
 }
+
+#[test]
+fn branch_and_edge_ids_are_derived_from_commits_and_survive_reload() {
+    let mut repo = FixtureRepo::new();
+    repo.commit_file("a.txt", "1\n", "init");
+    repo.branch("feature/x");
+    let x1 = repo.commit_file("x.txt", "1\n", "x work");
+    repo.checkout("main");
+    let merge = repo.merge_no_ff("feature/x", "Merge branch 'feature/x' into main");
+    repo.delete_branch("feature/x");
+
+    let ghost_id = |engine: &RepoEngine| {
+        engine
+            .build_graph_payload(&TimeWindow::All)
+            .branches
+            .into_iter()
+            .find(|b| b.display_name == "feature/x")
+            .unwrap()
+            .id
+    };
+    let engine = RepoEngine::open("test".into(), &repo.path_str(), None, None).unwrap();
+    let before = ghost_id(&engine);
+    assert_eq!(before, format!("ghost:{x1}"));
+    let payload = engine.build_graph_payload(&TimeWindow::All);
+    assert!(payload.edges.iter().any(|e| e.id == format!("edge:{merge}:{x1}")));
+
+    // New, unrelated history (another merged branch, a live branch) must not shift the id
+    repo.branch("feature/y");
+    repo.commit_file("y.txt", "1\n", "y work");
+    repo.checkout("main");
+    repo.merge_no_ff("feature/y", "Merge branch 'feature/y' into main");
+    repo.delete_branch("feature/y");
+    repo.branch("aaa-live");
+    repo.commit_file("z.txt", "1\n", "live work");
+    repo.checkout("main");
+
+    let mut engine = engine;
+    engine.reload().unwrap();
+    assert_eq!(ghost_id(&engine), before);
+}

@@ -155,7 +155,7 @@ pub fn classify_graph(arena: &CommitArena, graph: &mut ReconstructedGraph, now_t
         if let Some((from_c, c)) = found {
             linked.insert(from_c);
             graph.edges.push(InternalEdge {
-                id: format!("squash:{squash_idx}:{from_c}"),
+                id: format!("squash:{}:{}", squash_commit.sha, arena.commits[c.tip_commit_idx as usize].sha),
                 from_container: from_c,
                 to_container: to_c,
                 source_tip_idx: c.tip_commit_idx,

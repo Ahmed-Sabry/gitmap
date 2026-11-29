@@ -73,7 +73,6 @@ struct GhostBuilder {
     worklist: VecDeque<usize>,
     in_worklist: Vec<bool>,
     processed_up_to: Vec<usize>,
-    ghost_seq: usize,
 }
 
 impl GhostBuilder {
@@ -82,7 +81,6 @@ impl GhostBuilder {
             worklist: (0..initial_containers).collect(),
             in_worklist: vec![true; initial_containers],
             processed_up_to: vec![0; initial_containers],
-            ghost_seq: 0,
         }
     }
 
@@ -137,8 +135,12 @@ impl GhostBuilder {
         m_idx: u32,
         pk_idx: u32,
     ) {
+        // Ids are built from commit SHAs so they stay the same across reloads.
         let edge = |from_container: usize| InternalEdge {
-            id: format!("edge:{m_idx}:{pk_idx}"),
+            id: format!(
+                "edge:{}:{}",
+                arena.commits[m_idx as usize].sha, arena.commits[pk_idx as usize].sha
+            ),
             from_container,
             to_container: c_idx,
             source_tip_idx: pk_idx,
@@ -193,17 +195,14 @@ impl GhostBuilder {
             return;
         }
 
-        self.ghost_seq += 1;
         let g_idx = containers.len();
         for &idx in &chain {
             owner[idx as usize] = Some(g_idx);
         }
         let parent_container = fork_idx.and_then(|f| owner[f as usize]);
         containers.push(InternalContainer {
-            id: format!(
-                "ghost:{}:{}",
-                self.ghost_seq, arena.commits[pk_idx as usize].short_sha
-            ),
+            // The first merged tip uniquely identifies the ghost (each commit has one owner)
+            id: format!("ghost:{}", arena.commits[pk_idx as usize].sha),
             display_name: recovered.name,
             kind: BranchKind::Ghost,
             status: BranchStatus::MergedAndDeleted,
@@ -317,7 +316,6 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
     // 4. Detached / leftover unclaimed commits (e.g. reachable only from tags or a detached
     // HEAD). Visit children before parents so each chain starts at its newest commit, and
     // run the merge worklist on every new chain so its merges also get edges and ghosts.
-    let mut detached_seq = 0usize;
     for &idx in arena.topo_order.iter().rev() {
         if owner[idx as usize].is_some() {
             continue;
@@ -326,14 +324,13 @@ pub fn reconstruct_branches(arena: &CommitArena, trunk_patterns: &[String]) -> R
         if chain.is_empty() {
             continue;
         }
-        detached_seq += 1;
         let d_idx = containers.len();
         for &c in &chain {
             owner[c as usize] = Some(d_idx);
         }
         let parent_container = fork_idx.and_then(|f| owner[f as usize]);
         containers.push(InternalContainer {
-            id: format!("detached:{detached_seq}"),
+            id: format!("detached:{}", arena.commits[idx as usize].sha),
             display_name: format!("Detached [{}]", arena.commits[idx as usize].short_sha),
             kind: BranchKind::Detached,
             status: BranchStatus::Stale,
