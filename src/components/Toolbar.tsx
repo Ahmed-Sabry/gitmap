@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useGitMapStore } from "../store/useGitMapStore";
+import { DateRangePicker } from "./DateRangePicker";
 import type { TimeWindow } from "../types/gitmap";
 
 interface ToolbarProps {
@@ -180,6 +181,7 @@ export function Toolbar({ onOpenRepo }: ToolbarProps) {
               </button>
             );
           })}
+          <DateRangePicker />
         </div>
 
         <div className="flex items-center gap-0.5 rounded-md border border-slate-800 bg-slate-950 px-1 py-0.5">
@@ -207,7 +209,7 @@ export function Toolbar({ onOpenRepo }: ToolbarProps) {
         <button
           type="button"
           onClick={toggleTheme}
-          title="Toggle canvas theme"
+          title="Toggle light / dark theme"
           className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
         >
           {theme === "dark" ? (

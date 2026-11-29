@@ -1,0 +1,41 @@
+---
+source: tests/edge_case_snapshots.rs
+expression: "summarize(&engine, &[\"left work\", \"right work\"])"
+---
+7 commits, 3 lanes
+
+lanes:
+  main [Trunk/Trunk, named by Ref] refs=["main"]
+    commits: "init", "Merge branch 'left'", "Merge branch 'right'"
+  left [Ghost/MergedAndDeleted, named by MergeMessage]
+    commits: "left work", "Merge branch 'right' into left"
+    forks from: main at "init"
+    merged into: main via "Merge branch 'left'"
+  right [Ghost/MergedAndDeleted, named by MergeMessage]
+    commits: "right work", "Merge branch 'left' into right"
+    forks from: main at "init"
+    merged into: main via "Merge branch 'right'"
+
+edges:
+  left -> main ForwardMerge via "Merge branch 'left'"
+  right -> main ForwardMerge via "Merge branch 'right'"
+  right -> left ForwardMerge via "Merge branch 'right' into left"
+  left -> right ForwardMerge via "Merge branch 'left' into right"
+
+merge commits:
+  "Merge branch 'right'" ForwardMerge parents: "Merge branch 'left'", "Merge branch 'left' into right"
+  "Merge branch 'left'" ForwardMerge parents: "init", "Merge branch 'right' into left"
+  "Merge branch 'left' into right" ForwardMerge parents: "right work", "left work"
+  "Merge branch 'right' into left" ForwardMerge parents: "left work", "right work"
+
+lineage of "left work":
+  taken from: main at "init"
+  created in: left (Ghost/MergedAndDeleted, commit 1 of 2)
+  merged into: right via "Merge branch 'left' into right"
+  also reached: main via "Merge branch 'left'"
+
+lineage of "right work":
+  taken from: main at "init"
+  created in: right (Ghost/MergedAndDeleted, commit 1 of 2)
+  merged into: left via "Merge branch 'right' into left"
+  also reached: main via "Merge branch 'left'"

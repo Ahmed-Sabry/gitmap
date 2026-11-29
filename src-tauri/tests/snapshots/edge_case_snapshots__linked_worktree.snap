@@ -1,0 +1,33 @@
+---
+source: tests/edge_case_snapshots.rs
+expression: "summarize(&engine, &[\"worktree work\", \"login form\"])"
+---
+7 commits, 3 lanes
+
+lanes:
+  main [Trunk/Trunk, named by Ref] refs=["main"]
+    commits: "init", "main work", "Merge branch 'feature/login' into main", "after release"
+  wt-branch [Live/Active, named by Ref] refs=["wt-branch"]
+    commits: "worktree work"
+    forks from: main at "after release"
+  feature/login [Ghost/MergedAndDeleted, named by MergeMessage]
+    commits: "login form", "login validation"
+    forks from: main at "main work"
+    merged into: main via "Merge branch 'feature/login' into main"
+
+edges:
+  feature/login -> main ForwardMerge via "Merge branch 'feature/login' into main"
+
+merge commits:
+  "Merge branch 'feature/login' into main" ForwardMerge parents: "main work", "login validation"
+
+lineage of "worktree work":
+  taken from: main at "after release"
+  created in: wt-branch (Live/Active, commit 1 of 1)
+  merged into: - (is_merged: false)
+
+lineage of "login form":
+  taken from: main at "main work"
+  created in: feature/login (Ghost/MergedAndDeleted, commit 1 of 2)
+  merged into: main via "Merge branch 'feature/login' into main"
+  tags: ["v1.0"]

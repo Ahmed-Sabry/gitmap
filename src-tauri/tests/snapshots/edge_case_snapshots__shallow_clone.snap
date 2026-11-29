@@ -1,0 +1,18 @@
+---
+source: tests/edge_case_snapshots.rs
+expression: "summarize(&engine, &[\"after release\"])"
+---
+2 commits, 1 lanes
+
+lanes:
+  main [Trunk/Trunk, named by Ref] refs=["main", "origin/main"]
+    commits: "Merge branch 'feature/login' into main", "after release"
+
+edges:
+
+merge commits:
+
+lineage of "after release":
+  taken from: -
+  created in: main (Trunk/Trunk, commit 2 of 2)
+  merged into: - (is_merged: false)

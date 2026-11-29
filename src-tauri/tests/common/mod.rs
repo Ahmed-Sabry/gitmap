@@ -1,3 +1,6 @@
+// Each integration test file compiles its own copy of this module and uses a different subset.
+#![allow(dead_code)]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
@@ -81,13 +84,19 @@ impl FixtureRepo {
     }
 
     pub fn merge_no_ff(&mut self, branch: &str, message: &str) -> String {
+        self.merge_many(&[branch], message)
+    }
+
+    /// `git merge --no-ff` of one or more branches (several make an octopus merge).
+    pub fn merge_many(&mut self, branches: &[&str], message: &str) -> String {
         self.tick += 60;
         let ts = format!("{} +0000", self.tick);
         let output = Command::new("git")
             .current_dir(self.dir.path())
             .env("GIT_AUTHOR_DATE", &ts)
             .env("GIT_COMMITTER_DATE", &ts)
-            .args(["merge", "--no-ff", branch, "-m", message])
+            .args(["merge", "--no-ff", "-m", message])
+            .args(branches)
             .output()
             .expect("git merge");
         assert!(

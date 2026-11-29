@@ -16,12 +16,18 @@ export function App() {
   const refreshCurrentRepo = useGitMapStore((s) => s.refreshCurrentRepo);
   const error = useGitMapStore((s) => s.error);
   const clearError = useGitMapStore((s) => s.clearError);
+  const theme = useGitMapStore((s) => s.theme);
   const notice = useGitMapStore((s) => s.notice);
   const clearNotice = useGitMapStore((s) => s.clearNotice);
 
   useEffect(() => {
     void loadRecentRepos();
   }, [loadRecentRepos]);
+
+  // Panels follow the theme through CSS variables keyed on this attribute (index.css).
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
 
   // Listen to live .git watcher events
   useEffect(() => {

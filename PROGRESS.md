@@ -9,6 +9,9 @@ Tracks Phase 1 (MVP) implementation status against [git_branch_lineage_visualize
 - **Branch Reconstruction & Naming (`engine/trunk.rs`, `engine/reconstruct.rs`, `engine/naming.rs`):** Configurable trunk spine anchoring (`main`, `master`, `develop`, `trunk`, `release/*`), live branch grouping, deleted Ghost Branch reconstruction (including sub-branches and multi-merge continuations), and name recovery for standard Git, GitHub PR, GitLab MR, Bitbucket, Azure DevOps, and SHA fallbacks.
 - **Classification & Layout (`engine/classify.rs`, `engine/layout.rs`):** Classifies `ForwardMerge`, `SyncBackMerge`, and `SquashInferred` commits, flags rebase hints, and computes compact topological `(column, swimlane_row)` coordinates with non-overlapping row packing.
 - **Lineage, Search & Diffs (`engine/lineage.rs`, `engine/search.rs`, `engine/diff.rs`):** 3-step Lineage Spotlight (`taken_from`, `created_in`, `merged_into` + binary-searched downstream reach and tags), fuzzy search (`nucleo-matcher`), changed-file stats, and line-level unified diffs (2,000-line cap + binary detection).
+- **Edge-case snapshots (`src-tauri/tests/edge_case_snapshots.rs`):** `insta` snapshots of the reconstructed lanes, edges, merge types and lineage for octopus and criss-cross merges, a foxtrot merge (main fast-forwarded onto a merge of main into a feature), work on a detached HEAD, and shallow, bare and linked-worktree checkouts.
+- **Light theme for the whole UI (`index.css`):** the theme toggle now sets `data-theme` on the root, and light mode mirrors the Tailwind colour scales the panels use (slate and six accent hues) around their 500 step, so panels, sidebar, toolbar, spotlight, diffs, palette and modals follow the canvas theme without per-element classes.
+- **Custom date range (`components/DateRangePicker.tsx`):** a toolbar "Range" popover with from/to dates (whole local days, bounded by the repository's first and last commit) applies `TimeWindow::Custom`; the button shows the active range.
 - **Fast loading (`engine/loader.rs`):** the history walk runs with a temporary object cache and commit bodies are decoded in parallel (`rayon`, one `gix` handle per worker); the sidebar pages long lane lists (200 rows, "Show more"). `examples/bench_load.rs` times each stage (`cargo run --release --example bench_load -- <repo>`).
 - **Measured performance (11-core M-series Mac, time to first canvas frame):** cs249r_book (9k commits) ~0.25–0.5 s; git/git (86k commits, full history) ~1.1–1.8 s with a commit-graph file and ~2.3–2.9 s without one on a heavily loaded machine (open alone: 0.65 s without a commit-graph when the machine is idle). The PRD's 10k < 1 s target is met. Repositories over 50k commits open on a one-year window with a notice (`store/initialWindow.ts`), which brings git/git to ~1.0–1.1 s without a commit-graph and ~0.35 s with one; "All" stays one click away.
 - **Sessions, IPC & Live Watcher (`commands.rs`, `watcher.rs`, `lib.rs`):** Async Tauri commands backed by `SessionManager` and a debounced `.git` watcher (`notify-debouncer-full`) emitting `repo-changed`.
@@ -25,7 +28,7 @@ Tracks Phase 1 (MVP) implementation status against [git_branch_lineage_visualize
 ## Still Not Done
 
 ### Testing & Benchmarks
-- `insta` snapshot tests covering all 11 fixture scenarios from the implementation plan (e.g., octopus merges, criss-cross merges, wrong-direction P1/P2 swapped merges, shallow/bare/detached/worktree repos).
+- Snapshot coverage for wrong-direction (swapped P1/P2) merges beyond the foxtrot case, and for repositories with submodules or replace refs.
 - `criterion` regression benchmarks in CI, and a measured run beyond 100k commits (e.g. `rust-lang/rust`).
 - `eslint` / `prettier` configuration.
 
@@ -36,6 +39,4 @@ Tracks Phase 1 (MVP) implementation status against [git_branch_lineage_visualize
 - `spatialIndex.ts` grid for O(1) canvas hit-testing, 150 ms animated spotlight dimming, and click-and-drag panning on the minimap.
 
 ### UI & Release Polish
-- Custom date-range picker UI for `TimeWindow::Custom`.
-- Full light-theme styling for the React sidebars, toolbar, and modals (currently only the canvas palette switches).
 - Apple Developer ID notarization, Windows Authenticode signing, and `tauri-action` release workflow.
