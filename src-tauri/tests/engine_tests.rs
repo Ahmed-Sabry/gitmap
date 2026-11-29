@@ -665,3 +665,23 @@ fn git_pull_merge_is_a_sync_of_the_same_branch_not_a_new_branch() {
     let edge = payload.edges.iter().find(|e| e.merge_commit_sha == pull).unwrap();
     assert_eq!(edge.merge_type, MergeType::SyncBackMerge);
 }
+
+#[test]
+fn refs_changed_detects_moved_refs_only() {
+    let mut repo = FixtureRepo::new();
+    repo.commit_file("a.txt", "1\n", "init");
+    let engine = RepoEngine::open("test".into(), &repo.path_str(), None, None).unwrap();
+    assert!(!engine.refs_changed(), "nothing moved yet");
+
+    // Re-checking out the current branch touches HEAD but moves nothing
+    repo.checkout("main");
+    assert!(!engine.refs_changed());
+
+    repo.commit_file("a.txt", "2\n", "second");
+    assert!(engine.refs_changed(), "branch moved");
+
+    let fresh = engine.reopen().unwrap();
+    assert!(!fresh.refs_changed());
+    repo.tag("v1");
+    assert!(fresh.refs_changed(), "new tag");
+}

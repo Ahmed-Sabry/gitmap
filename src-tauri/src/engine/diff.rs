@@ -1,5 +1,4 @@
 use std::ops::Range;
-use std::path::Path;
 
 use gix::object::tree::diff::ChangeDetached;
 
@@ -13,12 +12,15 @@ const MAX_DIFF_LINES: usize = 2000;
 const MAX_BLOB_BYTES: usize = 512 * 1024;
 const DIFF_CONTEXT: usize = 3;
 
-pub fn get_commit_details(arena: &CommitArena, commit_idx: u32) -> Result<CommitDetails, GitMapError> {
+pub fn get_commit_details(
+    repo: &gix::Repository,
+    arena: &CommitArena,
+    commit_idx: u32,
+) -> Result<CommitDetails, GitMapError> {
     let raw = &arena.commits[commit_idx as usize];
     let body = match &raw.full_message {
         Some(full) => extract_body(full.as_bytes()),
         None => {
-            let repo = open_repo(arena)?;
             let commit = repo
                 .find_commit(raw.id)
                 .map_err(|e| GitMapError::CommitNotFound(e.to_string()))?;
@@ -87,11 +89,6 @@ struct FileChange {
     status: FileChangeStatus,
     old_id: Option<gix::ObjectId>,
     new_id: Option<gix::ObjectId>,
-}
-
-fn open_repo(arena: &CommitArena) -> Result<gix::Repository, GitMapError> {
-    gix::open(Path::new(&arena.repo_path))
-        .map_err(|e| GitMapError::RepositoryOpen(arena.repo_path.clone(), e.to_string()))
 }
 
 /// Diffs the commit's tree against its first parent (or the empty
@@ -245,16 +242,16 @@ fn count_line_diff(old_bytes: &[u8], new_bytes: &[u8]) -> (usize, usize) {
 }
 
 pub fn get_changed_files(
+    repo: &gix::Repository,
     arena: &CommitArena,
     commit_idx: u32,
 ) -> Result<Vec<ChangedFile>, GitMapError> {
-    let repo = open_repo(arena)?;
-    let changes = collect_changes(&repo, arena, commit_idx)?;
+    let changes = collect_changes(repo, arena, commit_idx)?;
     let mut files: Vec<ChangedFile> = changes
         .into_iter()
         .map(|c| {
-            let old_bytes = read_blob_bytes(&repo, c.old_id);
-            let new_bytes = read_blob_bytes(&repo, c.new_id);
+            let old_bytes = read_blob_bytes(repo, c.old_id);
+            let new_bytes = read_blob_bytes(repo, c.new_id);
             let (additions, deletions) = count_line_diff(&old_bytes, &new_bytes);
             ChangedFile {
                 path: c.path,
@@ -284,17 +281,17 @@ fn hunk_start(start: usize, count: usize) -> usize {
 }
 
 pub fn get_file_diff(
+    repo: &gix::Repository,
     arena: &CommitArena,
     commit_idx: u32,
     target_path: &str,
 ) -> Result<FileDiff, GitMapError> {
-    let repo = open_repo(arena)?;
-    let changes = collect_changes(&repo, arena, commit_idx)?;
+    let changes = collect_changes(repo, arena, commit_idx)?;
     let Some(change) = changes.into_iter().find(|c| c.path == target_path) else {
         return Ok(empty_file_diff(target_path, false, false));
     };
-    let old_bytes = read_blob_bytes(&repo, change.old_id);
-    let new_bytes = read_blob_bytes(&repo, change.new_id);
+    let old_bytes = read_blob_bytes(repo, change.old_id);
+    let new_bytes = read_blob_bytes(repo, change.new_id);
 
     if is_binary(&old_bytes) || is_binary(&new_bytes) {
         return Ok(empty_file_diff(target_path, true, false));

@@ -44,6 +44,9 @@ pub fn start_watcher(
             // Snapshot the settings under a short read lock, rebuild without holding any lock,
             // then swap. Holding the write lock for the whole reload would stall every query.
             let params = match engine.read() {
+                // Ref files get touched without moving (checkout of the same commit, gc,
+                // fetch with nothing new): skip the full reload in that case.
+                Ok(guard) if !guard.refs_changed() => return,
                 Ok(guard) => (
                     guard.repo_id.clone(),
                     guard.arena.repo_path.clone(),

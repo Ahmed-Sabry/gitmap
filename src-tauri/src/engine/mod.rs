@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::engine::classify::classify_graph;
 use crate::engine::layout::compute_layout;
 use crate::engine::lineage::compute_lineage;
-use crate::engine::loader::{load_repository, CommitArena};
+use crate::engine::loader::{load_from_repo, open_repo, read_ref_snapshot, CommitArena};
 use crate::engine::reconstruct::{reconstruct_branches, ReconstructedGraph};
 use crate::engine::search::search_graph;
 use crate::engine::trunk::default_trunk_patterns;
@@ -26,6 +26,8 @@ use crate::models::{
 
 pub struct RepoEngine {
     pub repo_id: String,
+    /// Kept open for the session so commit details and diffs don't reopen the repository.
+    pub repo: gix::ThreadSafeRepository,
     pub arena: CommitArena,
     pub trunk_patterns: Vec<String>,
     pub max_commits: Option<usize>,
@@ -72,13 +74,15 @@ impl RepoEngine {
         max_commits: Option<usize>,
         reference_ts: Option<i64>,
     ) -> Result<Self, GitMapError> {
-        let arena = load_repository(path, max_commits)?;
+        let repo = open_repo(path)?;
+        let arena = load_from_repo(&repo, path, max_commits)?;
         let patterns = trunk_patterns.unwrap_or_else(default_trunk_patterns);
         let now_ts = reference_ts.unwrap_or_else(current_unix_ts);
         let (reconstructed, commit_merge_types) = analyze(&arena, &patterns, now_ts);
 
         Ok(Self {
             repo_id,
+            repo: repo.into_sync(),
             arena,
             trunk_patterns: patterns,
             max_commits,
@@ -98,6 +102,11 @@ impl RepoEngine {
             analyze(&self.arena, &self.trunk_patterns, self.now_ts());
         self.reconstructed = reconstructed;
         self.commit_merge_types = commit_merge_types;
+    }
+
+    /// True if any branch, tag or HEAD now points somewhere other than at load time.
+    pub fn refs_changed(&self) -> bool {
+        read_ref_snapshot(&self.repo.to_thread_local()) != self.arena.ref_snapshot
     }
 
     /// Reloads the repository in place, keeping the session's trunk patterns and commit limit.
@@ -331,7 +340,7 @@ impl RepoEngine {
             .get(sha)
             .copied()
             .ok_or_else(|| GitMapError::CommitNotFound(sha.to_string()))?;
-        diff::get_commit_details(&self.arena, idx)
+        diff::get_commit_details(&self.repo.to_thread_local(), &self.arena, idx)
     }
 
     pub fn get_changed_files(&self, sha: &str) -> Result<Vec<ChangedFile>, GitMapError> {
@@ -341,7 +350,7 @@ impl RepoEngine {
             .get(sha)
             .copied()
             .ok_or_else(|| GitMapError::CommitNotFound(sha.to_string()))?;
-        diff::get_changed_files(&self.arena, idx)
+        diff::get_changed_files(&self.repo.to_thread_local(), &self.arena, idx)
     }
 
     pub fn get_file_diff(&self, sha: &str, path: &str) -> Result<FileDiff, GitMapError> {
@@ -351,7 +360,7 @@ impl RepoEngine {
             .get(sha)
             .copied()
             .ok_or_else(|| GitMapError::CommitNotFound(sha.to_string()))?;
-        diff::get_file_diff(&self.arena, idx, path)
+        diff::get_file_diff(&self.repo.to_thread_local(), &self.arena, idx, path)
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Vec<SearchHit> {
