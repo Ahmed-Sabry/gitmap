@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD)
 **Project Working Title:** GitMap (Git Branch & Lineage Explorer)  
-**Document Status:** Draft v1.1  
+**Document Status:** Draft v1.2  
 **Target Platforms:** macOS & Windows  
 
 ---
@@ -70,6 +70,7 @@ To label reconstructed branches automatically, a parser extracts metadata from m
 * **GitLab MRs:** `Merge branch 'feat-search' into 'main'` -> **`feat-search`**
 * **Bitbucket / Azure DevOps:** Standard PR merge headers -> Extracted branch name & PR ID.
 * **Fallback Label:** If a custom merge message omits the branch name, the container displays a clean derived name from its root commit summary or short SHA (e.g., `Merged Branch [a1b2c3]`), with support for local user renaming.
+* **Same-Branch Pulls:** If the recovered name is the target branch itself (e.g., `Merge branch 'main' of github.com:org/repo` on `main`, or `Merge remote-tracking branch 'origin/main'`), the `P2` side is that branch's own remote work, not a separate branch. It is shown as **`main (pulled)`** and the merge is classified as a **Sync Merge** (see §7).
 
 ### 5.4. Sub-Branches & Multi-Stage Downstream Reach
 * If `sub-task` branches off `feature-A`, merges into `feature-A`, and `feature-A` later merges into `main` (and `main` merges into `release/v2`), the engine tracks both:
@@ -77,6 +78,7 @@ To label reconstructed branches automatically, a parser extracts metadata from m
   * **Downstream Reach:** `main` (via $M_2$) and `release/v2` (via $M_3$)
 
 ### 5.5. Logical Object Model (In-Memory Cache)
+* **Stable IDs:** Container and edge IDs are derived from commit SHAs, never from processing order (e.g., `ghost:<first merged tip SHA>`, `detached:<tip SHA>`, `edge:<merge SHA>:<P2 SHA>`), so a branch keeps its ID across reloads and new history. Selection, user renames, and bookmarks key on these IDs.
 * **`BranchContainer`:** `id`, `display_name`, `status` (`Active` | `Merged & Deleted` | `Stale`), `parent_branch_id`, `fork_commit_sha`, `tip_commit_sha`, `direct_merge_commit_sha`, `target_branch_id`, `commit_shas[]`, `swimlane_row`.
 * **`CommitNode`:** `sha`, `author`, `timestamp`, `summary`, `parent_shas[]`, `owning_branch_id`, `index_in_branch`, `merge_type` (`None` | `ForwardMerge` | `SyncBackMerge` | `SquashInferred`).
 
@@ -87,7 +89,7 @@ To label reconstructed branches automatically, a parser extracts metadata from m
 ### FR-1: Repository Management
 * **FR-1.1:** Open any local Git repository folder on macOS or Windows with zero modifications to `.git` (strictly read-only).
 * **FR-1.2:** Recent repositories home screen and quick-switcher dropdown.
-* **FR-1.3:** Live file-system watcher on `.git/refs` and `HEAD` to smoothly update the canvas whenever commits, fetches, or merges occur in external tools.
+* **FR-1.3:** Live file-system watcher on `.git/refs` and `HEAD` to smoothly update the canvas whenever commits, fetches, or merges occur in external tools. The graph is rebuilt only when a ref actually moved, and in the background, so the UI stays responsive during the rebuild.
 * **FR-1.4:** User-configurable "Trunk/Mainline Branches" list (auto-detected defaults: `main`, `master`, `develop`, `trunk`, `release/*`).
 
 ### FR-2: Interactive 2D "Branch Explorer" Canvas
@@ -118,16 +120,17 @@ Clicking **any commit** activates **Lineage Spotlight Mode**:
 * **FR-4.3:** One-click declutter toggles:
   * `[x] Group linear commits` (collapses intermediate commits inside branches so only fork, selected, and tip commits show until expanded)
   * `[x] Hide sync/back-merges`
-  * `[x] Hide stale unmerged branches`
+  * `[x] Hide stale unmerged branches` (a live branch is **stale** when it is not merged and its tip is older than 90 days, measured against the current date)
 
 ---
 
 ## 7. Handling Git Edge Cases Gracefully
 1. **Standard Merge Commits (`--no-ff` / GitHub, GitLab, Bitbucket PR Merges):** $100\%$ topological reconstruction of deleted branch containers and origin/target links.
 2. **Squash Merges:** Because squash merges create a single commit on `main` without a second parent pointer, Git discards the DAG loop once local refs are pruned.
-   * *Behavior:* Detect squash conventions in commit titles/bodies (e.g., `feat: add SSO (#318)` with multi-commit bullet lists) and render a distinct **"Squashed PR Badge"** on the node so users immediately distinguish PR deliveries from direct trunk commits. If the original unmerged branch still exists locally or on `origin/*`, optionally show a dotted "Inferred Squash Link."
+   * *Behavior:* Detect explicit squash conventions: a PR/MR suffix on the title (`feat: add SSO (#318)`, GitLab `(!42)`) or Git's own `Squashed commit of the following:` body. A bullet-list body alone is **not** a squash signal, since hand-written commits use bullets too. Render a distinct **"Squashed PR Badge"** on the node so users immediately distinguish PR deliveries from direct trunk commits. If the original unmerged branch still exists locally or on `origin/*`, optionally show a dotted "Inferred Squash Link" (the branch name or PR number must match as a whole word, and the branch tip must predate the squash commit).
 3. **Rebase & Fast-Forward Merges:** Rendered cleanly inline on the target swimlane without fabricating fake branches, while surfacing subtle metadata hints when Author Date differs from Committer Date (indicating rebased/cherry-picked origin).
 4. **Octopus Merges ($3+$ Parents):** Supported cleanly by drawing multiple incoming `P2..Pn` merge arrows into the single integration commit.
+5. **Non-Rebase Pulls:** A plain `git pull` on a branch with local work creates `Merge branch 'main' of <remote>`, whose `P2` is the remote side of the *same* branch. These are not reconstructed as a second branch with the same name; they appear as a `<branch> (pulled)` lane joined by a dashed Sync line, and are hidden by `Hide sync/back-merges`.
 
 ---
 
@@ -190,6 +193,7 @@ The interface prioritizes **calm clarity, generous whitespace, and zero Git jarg
   * Medium repository ($10,000$ commits): Initial parse, branch reconstruction, and render in $< 1.0\text{ s}$.
   * Large repository ($100,000$ commits): Initial windowed render in $< 3.0\text{ s}$.
   * Interactive frame rate during pan/zoom/spotlight transitions: $\ge 60\text{ FPS}$.
+  * The graph crosses the Rust→UI boundary in a compact, index-based format (commits, branches, and edges reference each other by position instead of repeating SHAs), roughly halving payload size versus a SHA-keyed format.
 * **Safety & Privacy:**
   * $100\%$ Read-Only filesystem access in MVP (cannot corrupt or alter `.git` state).
   * $100\%$ Offline & Local-First (zero source code, branch names, or commit data ever leaves the user's machine).
