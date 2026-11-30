@@ -11,6 +11,18 @@ export interface WorldRect {
   height: number;
 }
 
+/**
+ * The vertical scale never drops below this: zoomed out to a whole history (horizontally a
+ * fraction of a percent), rows stay ~6px apart instead of collapsing into one line, so the
+ * overview shows the history's shape. At ordinary zoom levels the two scales are the same.
+ */
+export const MIN_ZOOM_Y = 0.06;
+
+/** The vertical scale for a (horizontal) zoom. */
+export function zoomY(zoom: number): number {
+  return Math.max(zoom, MIN_ZOOM_Y);
+}
+
 export function worldToScreen(
   vp: ViewportState,
   wx: number,
@@ -18,7 +30,7 @@ export function worldToScreen(
 ): { x: number; y: number } {
   return {
     x: wx * vp.zoom + vp.panX,
-    y: wy * vp.zoom + vp.panY,
+    y: wy * zoomY(vp.zoom) + vp.panY,
   };
 }
 
@@ -29,7 +41,7 @@ export function screenToWorld(
 ): { x: number; y: number } {
   return {
     x: (sx - vp.panX) / vp.zoom,
-    y: (sy - vp.panY) / vp.zoom,
+    y: (sy - vp.panY) / zoomY(vp.zoom),
   };
 }
 
@@ -48,18 +60,25 @@ export function getVisibleWorldRect(
   };
 }
 
+/**
+ * Zoom range. Zoomed all the way out, a history of 200k commits (vscode) fits on screen (the map then
+ * draws an overview, see `getLodLevel`); zoomed in, a commit's message reads comfortably.
+ */
+export const MIN_ZOOM = 0.00002;
+export const MAX_ZOOM = 2.5;
+
 export function zoomAtPoint(
   vp: ViewportState,
   screenX: number,
   screenY: number,
   nextZoom: number,
 ): ViewportState {
-  const clamped = Math.max(0.2, Math.min(2.5, nextZoom));
+  const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
   const worldBefore = screenToWorld(vp, screenX, screenY);
   return {
     zoom: clamped,
     panX: screenX - worldBefore.x * clamped,
-    panY: screenY - worldBefore.y * clamped,
+    panY: screenY - worldBefore.y * zoomY(clamped),
   };
 }
 
@@ -74,18 +93,24 @@ export function fitRectInViewport(
   }
   const availW = Math.max(100, viewWidth - padding * 2);
   const availH = Math.max(100, viewHeight - padding * 2);
-  const zoom = Math.max(0.2, Math.min(1.35, Math.min(availW / rect.width, availH / rect.height)));
-  // When the minimum zoom still can't fit the rect, centering would land in the sparse middle
-  // of history with the trunk (top row) off-screen. Anchor to the newest end (right) and the
-  // trunk (top) instead.
+  // Rows keep a minimum height on screen (`zoomY`), so a long history can fit by width alone.
+  const byWidth = availW / rect.width;
+  const fitsByWidth = rect.height * zoomY(byWidth) <= availH;
+  const zoom = Math.max(
+    MIN_ZOOM,
+    Math.min(1.35, fitsByWidth ? byWidth : Math.min(byWidth, availH / rect.height)),
+  );
+  const zy = zoomY(zoom);
+  // When even the minimum zoom can't fit the rect, centering would land in the middle of history
+  // with the trunk (top row) off-screen. Anchor to the newest end (right) and the trunk (top).
   const panX =
     rect.width * zoom > availW
       ? viewWidth - padding - (rect.x + rect.width) * zoom
       : viewWidth / 2 - (rect.x + rect.width / 2) * zoom;
   const panY =
-    rect.height * zoom > availH
-      ? padding - rect.y * zoom
-      : viewHeight / 2 - (rect.y + rect.height / 2) * zoom;
+    rect.height * zy > availH
+      ? padding - rect.y * zy
+      : viewHeight / 2 - (rect.y + rect.height / 2) * zy;
   return { zoom, panX, panY };
 }
 
@@ -113,9 +138,9 @@ export function openingView(
     zoom,
     panX: viewWidth - padding - (rect.x + rect.width) * zoom,
     panY:
-      rect.height * zoom > availH
-        ? padding - rect.y * zoom
-        : viewHeight / 2 - (rect.y + rect.height / 2) * zoom,
+      rect.height * zoomY(zoom) > availH
+        ? padding - rect.y * zoomY(zoom)
+        : viewHeight / 2 - (rect.y + rect.height / 2) * zoomY(zoom),
   };
 }
 
@@ -131,6 +156,28 @@ export function rectInView(
   return a.x >= -1 && a.y >= -1 && b.x <= viewWidth + 1 && b.y <= viewHeight + 1;
 }
 
+/**
+ * Keeps the map's top and bottom in sensible places: when the world is taller than the view, no
+ * empty band shows above its first row or below its last; when it is shorter, its top row stays
+ * at the top instead of floating mid-screen. Horizontal position is left alone.
+ */
+export function clampVertical(
+  vp: ViewportState,
+  world: WorldRect,
+  viewHeight: number,
+  padding = 24,
+): ViewportState {
+  const zy = zoomY(vp.zoom);
+  const top = padding - world.y * zy;
+  const worldH = world.height * zy;
+  if (worldH <= viewHeight - padding * 2) {
+    return vp.panY === top ? vp : { ...vp, panY: top };
+  }
+  const bottom = viewHeight - padding - (world.y + world.height) * zy;
+  const panY = Math.min(top, Math.max(bottom, vp.panY));
+  return panY === vp.panY ? vp : { ...vp, panY };
+}
+
 export function centerOnWorldPoint(
   vp: ViewportState,
   wx: number,
@@ -141,7 +188,7 @@ export function centerOnWorldPoint(
   return {
     ...vp,
     panX: viewWidth / 2 - wx * vp.zoom,
-    panY: viewHeight / 2 - wy * vp.zoom,
+    panY: viewHeight / 2 - wy * zoomY(vp.zoom),
   };
 }
 

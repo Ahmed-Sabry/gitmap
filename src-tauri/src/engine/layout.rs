@@ -1,3 +1,6 @@
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
 use crate::engine::loader::CommitArena;
 use crate::engine::reconstruct::ReconstructedGraph;
 use crate::models::BranchKind;
@@ -12,6 +15,11 @@ pub struct LayoutResult {
     pub max_col: usize,
     pub max_row: usize,
 }
+
+/// How far (in columns) a commit may sit behind the newest commit placed before it in time. A
+/// little slack lets independent commits made around the same time share columns (10-20% fewer
+/// columns on synapse and cassandra) while keeping the time axis aligned across lanes.
+const TIME_SLACK_COLS: usize = 2;
 
 fn intervals_overlap(a_start: usize, a_end: usize, b_start: usize, b_end: usize) -> bool {
     a_start <= b_end && b_start <= a_end
@@ -43,21 +51,44 @@ pub fn compute_layout(
         };
     }
 
-    // 1. Longest-path topological column assignment on visible commits
-    let mut max_col = 0usize;
-    for &u in &arena.topo_order {
-        if !visible_commits[u as usize] {
+    // 1. Columns in time order. Commits are placed in topological order, taking the earliest
+    // (by committer time) whenever several are ready, and each gets its parents' columns + 1,
+    // but never less than [`TIME_SLACK_COLS`] behind the newest column so far. So x follows time
+    // across the whole map: commits made on the same day on a busy trunk and a quiet release
+    // branch line up, and merges between long-lived branches are short links instead of
+    // diagonals across years. (Longest-path columns, used before, let a quiet branch fall
+    // thousands of columns behind a busy one.) Commits that don't depend on each other share
+    // columns, which keeps the map compact.
+    let mut pending: Vec<u32> = vec![0; n];
+    let mut ready: BinaryHeap<Reverse<(i64, u32)>> = BinaryHeap::new();
+    for (idx, c) in arena.commits.iter().enumerate() {
+        if !visible_commits[idx] {
             continue;
         }
-        let mut col = 0usize;
-        for &p in &arena.commits[u as usize].parents {
+        pending[idx] = c.parents.iter().filter(|&&p| visible_commits[p as usize]).count() as u32;
+        if pending[idx] == 0 {
+            ready.push(Reverse((c.committer_time, idx as u32)));
+        }
+    }
+    let mut max_col = 0usize;
+    while let Some(Reverse((_, u))) = ready.pop() {
+        let commit = &arena.commits[u as usize];
+        let mut col = max_col.saturating_sub(TIME_SLACK_COLS);
+        for &p in &commit.parents {
             if visible_commits[p as usize] {
                 col = col.max(commit_col[p as usize] + 1);
             }
         }
         commit_col[u as usize] = col;
-        if col > max_col {
-            max_col = col;
+        max_col = max_col.max(col);
+        for &child in &commit.children {
+            if !visible_commits[child as usize] {
+                continue;
+            }
+            pending[child as usize] -= 1;
+            if pending[child as usize] == 0 {
+                ready.push(Reverse((arena.commits[child as usize].committer_time, child)));
+            }
         }
     }
 
@@ -86,22 +117,36 @@ pub fn compute_layout(
         }
     }
 
-    // 3. Assign fixed top rows to visible Trunks
+    // 3. Trunks: the first (the default branch) on row 0, the others packed by their spans into
+    // the rows below it, so release lines that follow each other in time share a row instead of
+    // each reserving one across the whole history (vscode has 170+ `release/*` branches).
     let mut row_intervals: Vec<Vec<(usize, usize)>> = Vec::new();
-    let mut next_trunk_row = 0usize;
-    for (c_idx, c) in graph.containers.iter().enumerate() {
-        if c.kind == BranchKind::Trunk && container_visible[c_idx] {
-            container_row[c_idx] = next_trunk_row;
-            while row_intervals.len() <= next_trunk_row {
-                row_intervals.push(Vec::new());
-            }
-            row_intervals[next_trunk_row].push((
-                container_start_col[c_idx].saturating_sub(1),
-                container_end_col[c_idx] + 1,
-            ));
-            next_trunk_row += 1;
+    let trunks: Vec<usize> = (0..num_c)
+        .filter(|&c_idx| graph.containers[c_idx].kind == BranchKind::Trunk && container_visible[c_idx])
+        .collect();
+    for (i, &c_idx) in trunks.iter().enumerate() {
+        let span = (
+            container_start_col[c_idx].saturating_sub(1),
+            container_end_col[c_idx] + 1,
+        );
+        let row = if i == 0 {
+            0
+        } else {
+            (1..)
+                .find(|&r| {
+                    row_intervals.get(r).is_none_or(|ivs: &Vec<(usize, usize)>| {
+                        !ivs.iter().any(|&(s, e)| intervals_overlap(span.0, span.1, s, e))
+                    })
+                })
+                .expect("an empty row exists")
+        };
+        while row_intervals.len() <= row {
+            row_intervals.push(Vec::new());
         }
+        row_intervals[row].push(span);
+        container_row[c_idx] = row;
     }
+    let next_trunk_row = row_intervals.len();
 
     // 4. Pack non-trunk containers greedily into rows >= next_trunk_row
     let mut non_trunks: Vec<usize> = (0..num_c)

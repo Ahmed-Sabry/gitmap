@@ -400,12 +400,23 @@ fn invoke(st: &mut State, command: &str, args: &Value) -> Result<Value, String> 
         let patterns: Option<Vec<String>> =
             serde_json::from_value(args["trunkPatterns"].clone()).map_err(|e| e.to_string())?;
         let name = path.strip_prefix(FIXTURE_PREFIX).unwrap_or("");
-        let fixture = st.fixtures.get(name).ok_or_else(|| {
-            format!("Failed to open Git repository at '{path}': not a git repository")
-        })?;
-        let real = fixture.repo.path_str();
-        let engine = RepoEngine::open_at(path.clone(), &real, patterns, None, Some(REFERENCE_TS))
-            .map_err(|e| e.to_string())?;
+        let engine = match st.fixtures.get(name) {
+            Some(fixture) => {
+                let real = fixture.repo.path_str();
+                RepoEngine::open_at(path.clone(), &real, patterns, None, Some(REFERENCE_TS))
+            }
+            // Real repositories by absolute path, for looking at the map on large histories
+            // (`GITMAP_E2E_REAL_REPOS=1`); the test suite only ever opens fixtures.
+            None if std::env::var_os("GITMAP_E2E_REAL_REPOS").is_some() && path.starts_with('/') => {
+                RepoEngine::open(path.clone(), &path, patterns, None)
+            }
+            None => {
+                return Err(format!(
+                    "Failed to open Git repository at '{path}': not a git repository"
+                ));
+            }
+        }
+        .map_err(|e| e.to_string())?;
         let mut summary = to_json(engine.summary())?;
         summary["repo_path"] = json!(path);
         st.sessions.insert(path, engine);

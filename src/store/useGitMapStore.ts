@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { MAX_ZOOM, MIN_ZOOM } from "../canvas/viewport";
 import { load } from "@tauri-apps/plugin-store";
 import { create } from "zustand";
 import type {
@@ -714,7 +715,9 @@ export const useGitMapStore = create<GitMapState>((set, get) => ({
   },
 
   setZoomPercent: (pct: number) => {
-    const clamped = Math.max(20, Math.min(250, Math.round(pct)));
+    // Unrounded, so the map's own zoom survives the round trip through the store when it is
+    // zoomed far out (a whole history can need well under 1%).
+    const clamped = Math.max(MIN_ZOOM * 100, Math.min(MAX_ZOOM * 100, pct));
     set({ zoomPercent: clamped });
   },
 

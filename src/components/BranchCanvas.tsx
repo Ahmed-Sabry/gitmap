@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { buildSceneGeometry } from "../canvas/layoutGeometry";
+import { LANE_HEIGHT, ROW_HEIGHT, buildSceneGeometry, getLodLevel } from "../canvas/layoutGeometry";
 import { getMinimapTransform, minimapToWorld } from "../canvas/layers/minimap";
 import { RULER_HEIGHT } from "../canvas/layers/timeRuler";
 import { useSpotlightTransition } from "../canvas/useSpotlightTransition";
@@ -11,6 +11,7 @@ import {
 } from "../canvas/renderer";
 import {
   centerOnWorldPoint,
+  clampVertical,
   fitRectInViewport,
   getVisibleWorldRect,
   keepPointInView,
@@ -20,6 +21,7 @@ import {
   type ViewportState,
   worldToScreen,
   zoomAtPoint,
+  zoomY,
 } from "../canvas/viewport";
 import { useGitMapStore } from "../store/useGitMapStore";
 import { CanvasHud } from "./CanvasHud";
@@ -102,6 +104,13 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
 
   const [size, setSize] = useState({ width: 800, height: 600 });
   const [vp, setVp] = useState<ViewportState>({ panX: 60, panY: 60, zoom: 1 });
+  // Hit testing. In the overview commits aren't drawn (a "14px" radius there would span hundreds
+  // of them), and a lane is a thin line, so its whole row band is the target.
+  const overview = getLodLevel(vp.zoom) === "overview";
+  const commitAt = (x: number, y: number, radius: number) =>
+    overview ? null : hitTestCommit(scene, x, y, radius);
+  const laneAt = (x: number, y: number) =>
+    hitTestBranch(scene, x, y, overview ? (ROW_HEIGHT - LANE_HEIGHT) / 2 : 0);
   const [hoveredCommitSha, setHoveredCommitSha] = useState<string | null>(null);
   const [hoveredBranchId, setHoveredBranchId] = useState<string | null>(null);
   // Where the mouse rests on the map (canvas coordinates), for the hover card.
@@ -230,7 +239,8 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   useEffect(() => {
     const targetZoom = zoomPercent / 100;
     setVp((prev) => {
-      if (Math.abs(prev.zoom - targetZoom) < 0.005) return prev;
+      // Relative: zoomed far out, a whole step is far less than 0.005 in absolute terms.
+      if (Math.abs(Math.log(prev.zoom / targetZoom)) < 0.005) return prev;
       autoViewRef.current = false;
       return zoomAtPoint(prev, size.width / 2, size.height / 2, targetZoom);
     });
@@ -271,7 +281,9 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     const pc = scene.commitBySha.get(focusCommitSha);
     if (!pc) return;
     autoViewRef.current = false;
-    setVp((prev) => centerOnWorldPoint(prev, pc.x, pc.y, size.width, size.height));
+    setVp((prev) =>
+      clampVertical(centerOnWorldPoint(prev, pc.x, pc.y, size.width, size.height), scene.worldBounds, size.height),
+    );
     // Only when asked (focusNonce), not when the scene or size changes later.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusCommitSha, focusNonce]);
@@ -353,8 +365,8 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
             for (let sy = RULER_HEIGHT + 30; sy < size.height * 0.6; sy += 23) {
               for (let sx = 40; sx < size.width - 40; sx += 37) {
                 const w = screenToWorld(vp, sx, sy);
-                const near = hitTestCommit(scene, w.x, w.y, 40 / vp.zoom);
-                if (near || hitTestBranch(scene, w.x, w.y)) continue;
+                const near = commitAt(w.x, w.y, 40 / vp.zoom);
+                if (near || laneAt(w.x, w.y)) continue;
                 const hit = document.elementFromPoint(rect.left + sx, rect.top + sy);
                 if (hit === canvas) return { x: rect.left + sx, y: rect.top + sy };
               }
@@ -368,7 +380,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
           laneLabels: () =>
             (labelSink ?? []).map((l) => {
               const a = toPage(l.x, l.y);
-              return { branchId: l.branchId, text: l.text, x: a.x, y: a.y, width: l.width * vp.zoom, height: l.height * vp.zoom };
+              return { branchId: l.branchId, text: l.text, x: a.x, y: a.y, width: l.width * vp.zoom, height: l.height * zoomY(vp.zoom) };
             }),
           hovered: { commitSha: hoveredCommitSha, branchId: hoveredBranchId },
           frames: (window.__gitmapCanvas?.frames ?? 0) + 1,
@@ -463,10 +475,10 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
       return;
     }
     const world = screenToWorld(vp, sx, sy);
-    const hitC = hitTestCommit(scene, world.x, world.y, 14 / vp.zoom);
+    const hitC = commitAt(world.x, world.y, 14 / vp.zoom);
     setHoveredCommitSha(hitC?.commit.sha ?? null);
     if (!hitC) {
-      const hitB = hitTestBranch(scene, world.x, world.y);
+      const hitB = laneAt(world.x, world.y);
       setHoveredBranchId(hitB?.branch.id ?? null);
     } else {
       setHoveredBranchId(hitC.commit.owning_branch_id);
@@ -565,7 +577,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
 
     // Fingers are less precise than a mouse: a larger target for touch.
     const radius = (e.pointerType === "touch" ? 24 : 16) / vp.zoom;
-    const hitC = hitTestCommit(scene, world.x, world.y, radius);
+    const hitC = commitAt(world.x, world.y, radius);
     if (hitC) {
       void selectCommit(hitC.commit.sha);
       return;
@@ -584,7 +596,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     }
 
     // Clicking a lane (its body or its name) selects the branch as a whole.
-    const hitB = hitTestBranch(scene, world.x, world.y);
+    const hitB = laneAt(world.x, world.y);
     if (hitB) {
       void selectBranch(hitB.branch.id);
       return;
@@ -609,8 +621,8 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     const world = screenToWorld(vp, sx, sy);
-    const hitC = hitTestCommit(scene, world.x, world.y, 16 / vp.zoom);
-    const branchId = hitC?.commit.owning_branch_id ?? hitTestBranch(scene, world.x, world.y)?.branch.id;
+    const hitC = commitAt(world.x, world.y, 16 / vp.zoom);
+    const branchId = hitC?.commit.owning_branch_id ?? laneAt(world.x, world.y)?.branch.id;
     if (!branchId) {
       setMenu(null);
       return;
@@ -658,7 +670,7 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const world = screenToWorld(vp, e.clientX - rect.left, e.clientY - rect.top);
-    const hitB = hitTestBranch(scene, world.x, world.y);
+    const hitB = laneAt(world.x, world.y);
     if (hitB) fitLane(hitB.branch.id);
   };
 
@@ -673,7 +685,9 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
   };
 
   const centerViewOn = (wx: number, wy: number) => {
-    setVp((prev) => centerOnWorldPoint(prev, wx, wy, size.width, size.height));
+    setVp((prev) =>
+      clampVertical(centerOnWorldPoint(prev, wx, wy, size.width, size.height), scene.worldBounds, size.height),
+    );
   };
 
   const handleMinimapPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -711,8 +725,11 @@ export function BranchCanvas({ onOpenRepo }: BranchCanvasProps) {
     if (scene.branches.length === 0) return;
     autoViewRef.current = false;
     const fitted = fitRectInViewport(scene.worldBounds, size.width, size.height, 48);
-    setVp(fitted);
-    setZoomPercent(fitted.zoom * 100);
+    // A whole long history is an overview: its first row goes at the top, under the time ruler,
+    // not in the middle of the screen.
+    const next = getLodLevel(fitted.zoom) === "overview" ? clampVertical(fitted, scene.worldBounds, size.height, 48) : fitted;
+    setVp(next);
+    setZoomPercent(next.zoom * 100);
   }, [scene, size.width, size.height, setZoomPercent]);
 
   // Keyboard navigation along branch commits, fork parent, merge target

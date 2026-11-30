@@ -3,7 +3,7 @@ import { getCanvasTheme, signalForStatus, type CanvasTheme } from "../../theme/c
 import type { SceneGeometry } from "../layoutGeometry";
 import type { ViewportState, WorldRect } from "../viewport";
 
-export type Lod = "macro" | "mid" | "micro";
+export type Lod = "overview" | "macro" | "mid" | "micro";
 
 /** Lineage spotlight: what is highlighted and how far the dimming has eased in (0..1). */
 export interface Spotlight {

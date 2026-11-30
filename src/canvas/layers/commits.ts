@@ -44,7 +44,7 @@ function diamond(ctx: CanvasRenderingContext2D, x: number, y: number, r: number)
  */
 export function drawCommits(lc: LayerContext, marks: CommitMarks) {
   const { ctx, theme, view, scene, spotlight, lod } = lc;
-  if (lod === "macro") return;
+  if (lod === "macro" || lod === "overview") return;
 
   const left = view.x - 80;
   const right = view.x + view.width + 80;

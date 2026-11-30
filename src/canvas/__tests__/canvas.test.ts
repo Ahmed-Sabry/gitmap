@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildSceneGeometry, getLodLevel } from "../layoutGeometry";
 import {
+  MIN_ZOOM,
+  clampVertical,
   fitRectInViewport,
   keepPointInView,
   screenToWorld,
@@ -33,19 +35,37 @@ describe("viewport math", () => {
     expect(vp.zoom).toBeLessThanOrEqual(1.35);
   });
 
-  it("fitRectInViewport anchors an unfittable rect to its newest end and top row", () => {
-    // Shape of a ~9k-commit history: far wider and taller than the view at minimum zoom.
+  it("fitRectInViewport fits even a very long history, down to the minimum zoom", () => {
+    // Shape of a ~9k-commit history.
     const rect = { x: 0, y: 0, width: 1_029_086, height: 4012 };
     const vp = fitRectInViewport(rect, 808, 852, 48);
-    expect(vp.zoom).toBe(0.2);
-    // Right edge of the rect sits at the right padding; top row at the top padding.
+    expect(vp.zoom).toBeCloseTo((808 - 96) / rect.width);
+    expect(worldToScreen(vp, rect.x + rect.width / 2, 0).x).toBeCloseTo(808 / 2);
+  });
+
+  it("fitRectInViewport anchors a rect wider than the minimum zoom fits to its newest end and top row", () => {
+    const rect = { x: 0, y: 0, width: 1e11, height: 1e8 };
+    const vp = fitRectInViewport(rect, 808, 852, 48);
+    expect(vp.zoom).toBe(MIN_ZOOM);
     expect(worldToScreen(vp, rect.x + rect.width, 0).x).toBeCloseTo(808 - 48);
     expect(worldToScreen(vp, 0, rect.y).y).toBeCloseTo(48);
+  });
+
+  it("clampVertical removes the empty band above the first row and pins short maps to the top", () => {
+    const world = { x: 0, y: 0, width: 5000, height: 3000 };
+    // Centred on a point near the top: the top row would sit mid-screen.
+    const above = clampVertical({ panX: 0, panY: 400, zoom: 1 }, world, 800);
+    expect(above.panY).toBe(24);
+    const below = clampVertical({ panX: 0, panY: -5000, zoom: 1 }, world, 800);
+    expect(below.panY).toBe(800 - 24 - 3000);
+    const short = clampVertical({ panX: 0, panY: 300, zoom: 0.1 }, world, 800);
+    expect(short.panY).toBe(24);
   });
 });
 
 describe("layoutGeometry", () => {
   it("computes LOD levels", () => {
+    expect(getLodLevel(0.05)).toBe("overview");
     expect(getLodLevel(0.3)).toBe("macro");
     expect(getLodLevel(0.6)).toBe("mid");
     expect(getLodLevel(1.0)).toBe("micro");

@@ -50,13 +50,24 @@ describe("minimap transform", () => {
   it("fits and centres bounds, and inverts", () => {
     const bounds = { x: 0, y: 0, width: 2000, height: 500 };
     const t = getMinimapTransform(bounds, 196, 112);
-    expect(t.scale).toBeCloseTo((196 - 12) / 2000);
+    expect(t.scaleX).toBeCloseTo((196 - 12) / 2000);
+    expect(t.scaleY).toBe(t.scaleX);
     // centre of the world lands in the centre of the minimap
-    expect(t.offsetX + 1000 * t.scale).toBeCloseTo(98);
-    expect(t.offsetY + 250 * t.scale).toBeCloseTo(56);
+    expect(t.offsetX + 1000 * t.scaleX).toBeCloseTo(98);
+    expect(t.offsetY + 250 * t.scaleY).toBeCloseTo(56);
     const w = minimapToWorld(t, 98, 56);
     expect(w.x).toBeCloseTo(1000);
     expect(w.y).toBeCloseTo(250);
+  });
+
+  it("stretches a very long history to fill the minimap instead of flattening it", () => {
+    const bounds = { x: 0, y: 0, width: 2_600_000, height: 7000 };
+    const t = getMinimapTransform(bounds, 196, 112);
+    expect(t.scaleX).toBeCloseTo((196 - 12) / 2_600_000);
+    expect(t.scaleY).toBeCloseTo((112 - 12) / 7000);
+    const w = minimapToWorld(t, 98, 56);
+    expect(w.x).toBeCloseTo(1_300_000);
+    expect(w.y).toBeCloseTo(3500);
   });
 });
 

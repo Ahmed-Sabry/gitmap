@@ -207,20 +207,35 @@ function thin(ticks: TimeTick[], spacing: number): TimeTick[] {
 export function computeTimeTicks(columns: readonly ColumnTime[], opts: TickOptions): TimeTickResult {
   const { colToScreenX, viewWidth, minSpacing = 64, leftReserve = 0, utc = false } = opts;
 
-  // Keep one column beyond each edge so a boundary just inside the view is still detected.
-  let first = -1;
-  let last = -1;
-  for (let i = 0; i < columns.length; i++) {
-    const x = colToScreenX(columns[i].col);
-    if (x >= 0 && first < 0) first = i;
-    if (x <= viewWidth) last = i;
-  }
-  if (first < 0 || last < first) return { unit: "year", ticks: [], context: null };
+  // Columns are sorted and screen x grows with them: find the visible run by bisection, keeping
+  // one column beyond each edge so a boundary just inside the view is still detected.
+  const firstAtOrRightOf = (x: number) => {
+    let lo = 0;
+    let hi = columns.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (colToScreenX(columns[mid].col) < x) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const first = firstAtOrRightOf(0);
+  const last = firstAtOrRightOf(viewWidth + 1e-9) - 1;
+  if (first >= columns.length || last < first) return { unit: "year", ticks: [], context: null };
   const lo = Math.max(0, first - 1);
   const hi = Math.min(columns.length - 1, last + 1);
-  const cols = columns
-    .slice(lo, hi + 1)
-    .map((c) => ({ x: colToScreenX(c.col), p: parts(c.ts, utc) }));
+  // Zoomed out, a screen pixel can hold hundreds of columns (vscode: 160k columns on screen).
+  // A tick can't fall between two columns in the same pixel, so one column per pixel is enough,
+  // and keeps the calendar work proportional to the screen instead of the history.
+  const cols: { x: number; p: Parts }[] = [];
+  let lastPixel = -Infinity;
+  for (let i = lo; i <= hi; i++) {
+    const x = colToScreenX(columns[i].col);
+    const pixel = Math.floor(x);
+    if (pixel === lastPixel && i !== hi) continue;
+    lastPixel = pixel;
+    cols.push({ x, p: parts(columns[i].ts, utc) });
+  }
 
   let unit: TickUnit = "year";
   let ticks: TimeTick[] = [];

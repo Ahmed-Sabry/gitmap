@@ -41,4 +41,6 @@ npm run e2e:coverage        # every interaction in e2e/interactions.ts has a tes
 npm run e2e:update          # refresh the map's reference screenshots after an intended change
 ```
 
+To look at a real repository in the browser, start the engine server with `GITMAP_E2E_REAL_REPOS=1` (it then also opens absolute paths) and `npx vite --mode e2e`, and open the repository by its path.
+
 WebKit needs `npx playwright install webkit` once. Reference screenshots are taken on Linux (CI); on other systems run the suite with `--grep-invert` on the screenshot tests or expect pixel differences.

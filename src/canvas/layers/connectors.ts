@@ -69,10 +69,24 @@ function mergeLink(
   x2: number,
   y2: number,
   dash: number[],
+  casing: string,
 ) {
   const p = mergeLinkPath(x1, y1, x2, y2);
   const baseX = p.tipX - p.ux * ARROW_LENGTH;
   const baseY = p.tipY - p.uy * ARROW_LENGTH;
+
+  // Casing: a band of the map's background under the link, so where it crosses other lanes'
+  // tracks it reads as passing over them rather than joining them.
+  const width = ctx.lineWidth;
+  const color = ctx.strokeStyle;
+  ctx.strokeStyle = casing;
+  ctx.lineWidth = width + 3;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.bezierCurveTo(p.c1x, p.c1y, p.c2x, p.c2y, baseX, baseY);
+  ctx.stroke();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
 
   ctx.setLineDash(dash);
   ctx.beginPath();
@@ -164,7 +178,7 @@ export function drawConnectors(lc: LayerContext) {
     ctx.strokeStyle = withAlpha(color, dash.length ? 0.85 : 0.75 + 0.25 * emphasis);
     ctx.lineWidth = 1.75 + emphasis;
     ctx.lineCap = "round";
-    mergeLink(ctx, src.x, src.y, dst.x, dst.y, dash);
+    mergeLink(ctx, src.x, src.y, dst.x, dst.y, dash, withAlpha(theme.background, 0.85));
     junction(ctx, dst.x, dst.y, JUNCTION_R + px, color);
     junction(ctx, dst.x, dst.y, JUNCTION_R - 1.25, junctionFill);
     ctx.restore();

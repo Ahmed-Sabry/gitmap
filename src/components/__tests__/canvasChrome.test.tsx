@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import { MIN_ZOOM } from "../../canvas/viewport";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CanvasHud } from "../CanvasHud";
+import { CanvasHud, formatZoom } from "../CanvasHud";
 import { EmptyState, formatOpened } from "../EmptyState";
 
 afterEach(cleanup);
@@ -32,8 +33,11 @@ describe("CanvasHud", () => {
   });
 
   it("disables zoom buttons at the limits", () => {
-    hud(20);
+    hud(MIN_ZOOM * 100);
     expect(screen.getByRole("button", { name: "Zoom out" })).toBeDisabled();
+    cleanup();
+    hud(20);
+    expect(screen.getByRole("button", { name: "Zoom out" })).toBeEnabled();
     cleanup();
     hud(250);
     expect(screen.getByRole("button", { name: "Zoom in" })).toBeDisabled();
@@ -80,5 +84,14 @@ describe("EmptyState", () => {
     expect(formatOpened(now - 10_000, now)).toBe("just now");
     expect(formatOpened(now - 2 * 3_600_000, now)).toBe("2h ago");
     expect(formatOpened(now - 40 * 86_400_000, now)).not.toMatch(/ago/);
+  });
+});
+
+describe("formatZoom", () => {
+  it("shows whole percentages, and decimals only when zoomed far out", () => {
+    expect(formatZoom(135.4)).toBe("135");
+    expect(formatZoom(4.25)).toBe("4.3");
+    expect(formatZoom(2)).toBe("2");
+    expect(formatZoom(0.034)).toBe("0.03");
   });
 });

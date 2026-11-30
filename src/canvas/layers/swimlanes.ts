@@ -50,7 +50,9 @@ export function drawSwimlanes(lc: LayerContext, hover: LaneHover) {
       ctx.strokeStyle = withAlpha(signal, dark ? 0.1 : 0.13);
       ctx.lineWidth = px;
       ctx.beginPath();
-      for (let d = -h; d < w; d += HATCH_STEP) {
+      // Constant spacing on screen: in world units a zoomed-out lane would need thousands.
+      const step = HATCH_STEP * Math.max(1, px);
+      for (let d = -h; d < w; d += step) {
         ctx.moveTo(x + d, y + h);
         ctx.lineTo(x + d + h, y);
       }

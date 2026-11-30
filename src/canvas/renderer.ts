@@ -3,6 +3,7 @@ import { drawCommits } from "./layers/commits";
 import { drawConnectors } from "./layers/connectors";
 import { drawGrid } from "./layers/grid";
 import { drawMinimap } from "./layers/minimap";
+import { drawOverview } from "./layers/overview";
 import {
   buildSpotlight,
   resolveTheme,
@@ -17,7 +18,7 @@ import {
   type PositionedCommit,
   type SceneGeometry,
 } from "./layoutGeometry";
-import { getVisibleWorldRect, type ViewportState } from "./viewport";
+import { getVisibleWorldRect, zoomY, type ViewportState } from "./viewport";
 
 export interface RenderOptions {
   theme: "dark" | "light";
@@ -40,7 +41,8 @@ export interface RenderOptions {
 /**
  * Paints one frame of the transit-atlas map. Layers, bottom to top:
  * time guidelines → drafting grid → corridors → fork/merge turnouts → stations → lane header
- * tabs → pinned time ruler.
+ * tabs → pinned time ruler. Zoomed far out, the overview (lanes as lines) replaces the middle
+ * layers.
  */
 export function renderScene(
   ctx: CanvasRenderingContext2D,
@@ -61,9 +63,13 @@ export function renderScene(
   const ruler = scene.branches.length > 0 ? layoutRuler(ctx, theme, vp, width, scene) : null;
   if (ruler) drawTimeGuides(ctx, theme, ruler, height);
 
+  const overview = getLodLevel(vp.zoom) === "overview";
   ctx.save();
-  ctx.translate(vp.panX, vp.panY);
-  ctx.scale(vp.zoom, vp.zoom);
+  // The overview draws in screen space itself (its two axes scale differently, see `zoomY`).
+  if (!overview) {
+    ctx.translate(vp.panX, vp.panY);
+    ctx.scale(vp.zoom, zoomY(vp.zoom));
+  }
 
   const lc: LayerContext = {
     ctx,
@@ -79,17 +85,24 @@ export function renderScene(
     labelSink: opts.labelSink,
   };
 
-  drawGrid(lc);
-  drawSwimlanes(lc, {
-    hoveredBranchId: opts.hoveredBranchId,
-    selectedBranchId: opts.selectedBranchId ?? null,
-  });
-  drawConnectors(lc);
-  drawCommits(lc, {
-    selectedCommitSha: opts.selectedCommitSha,
-    hoveredCommitSha: opts.hoveredCommitSha,
-  });
-  drawLaneHeaders(lc);
+  if (lc.lod === "overview") {
+    drawOverview(lc, {
+      hoveredBranchId: opts.hoveredBranchId,
+      selectedBranchId: opts.selectedBranchId ?? null,
+    });
+  } else {
+    drawGrid(lc);
+    drawSwimlanes(lc, {
+      hoveredBranchId: opts.hoveredBranchId,
+      selectedBranchId: opts.selectedBranchId ?? null,
+    });
+    drawConnectors(lc);
+    drawCommits(lc, {
+      selectedCommitSha: opts.selectedCommitSha,
+      hoveredCommitSha: opts.hoveredCommitSha,
+    });
+    drawLaneHeaders(lc);
+  }
   ctx.restore();
 
   if (ruler) drawTimeRuler(ctx, theme, ruler, width);
@@ -132,18 +145,23 @@ export function hitTestCommit(
   return best;
 }
 
+/**
+ * The lane under a world point. `padY` widens each lane's band vertically (in world units): in
+ * the overview a lane is a thin line, so its whole row is the target.
+ */
 export function hitTestBranch(
   scene: SceneGeometry,
   worldX: number,
   worldY: number,
+  padY = 0,
 ): PositionedBranch | null {
   for (let i = scene.branches.length - 1; i >= 0; i--) {
     const pb = scene.branches[i];
     if (
       worldX >= pb.rect.x &&
       worldX <= pb.rect.x + pb.rect.width &&
-      worldY >= pb.rect.y &&
-      worldY <= pb.rect.y + pb.rect.height
+      worldY >= pb.rect.y - padY &&
+      worldY <= pb.rect.y + pb.rect.height + padY
     ) {
       return pb;
     }

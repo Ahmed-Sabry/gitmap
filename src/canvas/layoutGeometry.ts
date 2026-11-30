@@ -14,6 +14,8 @@ export const LANE_HEIGHT = 56;
 export const LANE_PAD_X = 38;
 export const WORLD_PAD_X = 80;
 export const WORLD_PAD_Y = 72;
+/** Below this zoom the map draws its overview: lanes as lines, links as hairlines. */
+export const OVERVIEW_ZOOM = 0.12;
 
 export interface PositionedBranch {
   branch: BranchContainer;
@@ -44,7 +46,12 @@ export interface SceneGeometry {
   columnTimes: ColumnTime[];
 }
 
-export function getLodLevel(zoom: number): "macro" | "mid" | "micro" {
+/**
+ * Level of detail. Overview: the whole history's shape (lanes as lines, the names that fit);
+ * macro: lanes with names; mid: commits; micro: commit messages.
+ */
+export function getLodLevel(zoom: number): "overview" | "macro" | "mid" | "micro" {
+  if (zoom < OVERVIEW_ZOOM) return "overview";
   if (zoom < 0.45) return "macro";
   if (zoom < 0.8) return "mid";
   return "micro";

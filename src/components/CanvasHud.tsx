@@ -1,4 +1,5 @@
 import { Keyboard, Map as MapIcon, Maximize2, Minus, Plus } from "lucide-react";
+import { MAX_ZOOM, MIN_ZOOM } from "../canvas/viewport";
 import { useGitMapStore } from "../store/useGitMapStore";
 import type { ReactNode } from "react";
 import { IconButton } from "./ui/IconButton";
@@ -42,19 +43,19 @@ export function CanvasHud({
         className,
       )}
     >
-      <IconButton label="Zoom out" onClick={onZoomOut} disabled={zoomPercent <= 20}>
+      <IconButton label="Zoom out" onClick={onZoomOut} disabled={zoomPercent <= MIN_ZOOM * 100 * 1.001}>
         <Minus />
       </IconButton>
       <button
         type="button"
         onClick={onResetZoom}
         title="Reset zoom to 100%"
-        aria-label={`Zoom ${zoomPercent}%, reset to 100%`}
+        aria-label={`Zoom ${formatZoom(zoomPercent)}%, reset to 100%`}
         className={cx(TEXT_BUTTON, "w-12 justify-center px-0 font-mono tabular-nums text-ink")}
       >
-        {zoomPercent}%
+        {formatZoom(zoomPercent)}%
       </button>
-      <IconButton label="Zoom in" onClick={onZoomIn} disabled={zoomPercent >= 250}>
+      <IconButton label="Zoom in" onClick={onZoomIn} disabled={zoomPercent >= MAX_ZOOM * 100 * 0.999}>
         <Plus />
       </IconButton>
       <Divider />
@@ -256,4 +257,11 @@ export function Legend() {
       </svg>
     </div>
   );
+}
+
+/** A zoom percentage for display: whole numbers, with decimals only when zoomed far out. */
+export function formatZoom(pct: number): string {
+  if (pct >= 10) return String(Math.round(pct));
+  if (pct >= 1) return pct.toFixed(1).replace(/\.0$/, "");
+  return pct.toPrecision(1);
 }
