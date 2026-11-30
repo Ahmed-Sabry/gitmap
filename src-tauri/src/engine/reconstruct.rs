@@ -146,39 +146,54 @@ impl MergedTipNames {
         })
     }
 
-    /// True if a merge recorded `idx` as the tip of a branch other than the walker's, so the
-    /// walker's lane must not run through it.
-    fn belongs_elsewhere(&self, arena: &CommitArena, idx: u32, walker: Walker) -> bool {
+    /// What merges recorded `idx` as: the tip of the walker's own branch, of another branch, or
+    /// nothing the walker can use.
+    ///
+    /// `aliases` are names merges recorded for the walk's own start (its tip): a branch merged
+    /// under another name (CMake's `release` is "release-4.5" in master's merges) is still itself.
+    fn recorded_as(&self, arena: &CommitArena, idx: u32, walker: Walker, aliases: &[String]) -> Recorded {
         // Merges record the branch they brought in; only commits that some merge took in as a
         // merged parent can carry a name.
         let merged_parent = arena.commits[idx as usize].children.iter().any(|&c| {
             arena.commits[c as usize].parents.iter().skip(1).any(|&p| p == idx)
         });
-        if !merged_parent {
-            return false;
+        if !merged_parent || matches!(walker, Walker::Trunk) {
+            return Recorded::Unknown;
         }
-        let names = match walker {
-            Walker::Trunk => return false,
-            _ => self.get(arena, idx),
-        };
+        let names = self.get(arena, idx);
         if names.is_empty() {
-            return false;
+            return Recorded::Unknown;
         }
         let same = |recorded: &str, ours: &str| {
             names_branch(recorded, ours) || names_branch(ours, recorded)
         };
-        match walker {
-            Walker::Trunk => false,
-            Walker::Refs(refs) => !names.iter().any(|n| refs.iter().any(|r| same(n, r))),
-            Walker::Merged(Some(ours)) => !names.iter().any(|n| same(n, ours)),
-            Walker::Merged(None) => true,
-        }
+        let own = names.iter().any(|n| aliases.iter().any(|a| same(n, a)))
+            || match walker {
+            Walker::Trunk => return Recorded::Unknown,
+            Walker::Refs(refs) => names.iter().any(|n| refs.iter().any(|r| same(n, r))),
+            Walker::Merged(Some(ours)) => names.iter().any(|n| same(n, ours)),
+            Walker::Merged(None) => false,
+        };
+        if own { Recorded::Own } else { Recorded::Elsewhere }
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Recorded {
+    Unknown,
+    Own,
+    Elsewhere,
+}
+
 /// Walks from `start_idx` towards the root along the spine (first parents, or second parents
-/// at `branch`'s foxtrot merges) until reaching a commit another lane owns, or one a merge
-/// recorded as another branch's tip. Returns the chain oldest -> newest and where it stopped.
+/// at `branch`'s foxtrot merges) until reaching a commit another lane owns. Returns the chain
+/// oldest -> newest and where it stopped.
+///
+/// The walk is also cut at a commit merges recorded as another branch's tip, so a branch taken
+/// from a branch that was later merged and deleted doesn't swallow it, unless merges recorded
+/// commits further down as the walker's own: then the history below is the walker's and the
+/// other branch's tip was only fast-forwarded into it (Cassandra prepares fixes on ticket
+/// branches and fast-forwards its release branches onto them).
 fn walk_spine_unclaimed(
     arena: &CommitArena,
     start_idx: u32,
@@ -190,16 +205,26 @@ fn walk_spine_unclaimed(
     let mut chain = Vec::new();
     let mut curr = Some(start_idx);
     let mut stopped_at = None;
+    // The first commit recorded as another branch's tip below every commit recorded as ours.
+    let mut cut: Option<usize> = None;
+    let aliases: &[String] = if matches!(walker, Walker::Trunk) { &[] } else { tips.get(arena, start_idx) };
 
     while let Some(idx) = curr {
-        if owner[idx as usize].is_some()
-            || (idx != start_idx && tips.belongs_elsewhere(arena, idx, walker))
-        {
+        if owner[idx as usize].is_some() {
             stopped_at = Some(idx);
             break;
         }
+        match tips.recorded_as(arena, idx, walker, aliases) {
+            Recorded::Own => cut = None,
+            Recorded::Elsewhere if idx != start_idx && cut.is_none() => cut = Some(chain.len()),
+            _ => {}
+        }
         chain.push(idx);
         curr = spine_parent(arena, idx, branch);
+    }
+    if let Some(at) = cut {
+        stopped_at = Some(chain[at]);
+        chain.truncate(at);
     }
 
     chain.reverse(); // oldest -> newest
@@ -548,16 +573,22 @@ fn order_live_tips(
             unblocks[a].push(b);
         }
     }
-    // Longest run first; on a tie, the one with more commits of its own (a branch that syncs
-    // from another has merges where the other has work), then the one that kept going longer.
+    // The run that reaches deepest first: runs that share commits only end at different depths
+    // when merges recorded the history below one of them as another branch's, and the shared
+    // stretch belongs with the history that continues below it (Cassandra's `cassandra-5.0`,
+    // not a downstream fork taken from it). Then the longest run; on a tie, the one with more
+    // commits of its own (a branch that syncs from another has merges where the other has
+    // work), then the one that kept going longer.
     let key = |i: usize| {
         let t = &tips[i];
+        let bottom = t.path.first().map_or(0, |&c| arena.commits[c as usize].generation);
         let own = t
             .path
             .iter()
             .filter(|&&c| arena.commits[c as usize].parents.len() < 2)
             .count();
         (
+            std::cmp::Reverse(bottom),
             t.path.len(),
             own,
             arena.commits[t.tip as usize].committer_time,

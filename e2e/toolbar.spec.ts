@@ -116,7 +116,7 @@ test("edits trunk patterns and rebuilds the map", covers("trunk.edit"), async ({
   await page.getByRole("button", { name: "Trunk branch patterns" }).click();
   const dialog = page.getByRole("dialog", { name: "Trunk branch patterns" });
   const field = dialog.getByRole("textbox", { name: "Trunk branch patterns" });
-  await expect(field).toHaveValue("main, master, develop, trunk, release/*");
+  await expect(field).toHaveValue("main, master, develop, trunk, release/*, *.x");
   await field.fill("main");
   await expect(dialog.getByRole("list", { name: "Parsed patterns" }).getByRole("listitem")).toHaveCount(1);
   await dialog.getByRole("button", { name: "Reconstruct graph" }).click();

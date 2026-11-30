@@ -377,16 +377,17 @@ fn squash_found_even_after_trunk_moved_on() {
     assert_eq!(y.direct_merge_commit_sha.as_deref(), Some(squash.as_str()));
 }
 
-/// A rebase that resolved a conflict changes content; matching authorship still finds it.
+/// A rebase that resolved a conflict changed the content: as with `git cherry`, the branch is not
+/// claimed as merged (an amended commit keeps the same author, date and message, so those can't
+/// tell a landed commit from an abandoned version of it).
 #[test]
-fn rebased_with_conflict_resolution_is_merged() {
+fn rebase_that_changed_the_content_is_not_claimed_merged() {
     let mut repo = FixtureRepo::new();
     repo.commit_file("a.txt", "1\n", "init");
     repo.branch("feature/z");
     let z = repo.commit_file("a.txt", "branch\n", "z change");
     repo.checkout("main");
     repo.commit_file("a.txt", "main\n", "main change");
-    // Replay z with a hand-resolved conflict, keeping its authorship like a rebase would.
     let out = Command::new("git")
         .current_dir(repo.path())
         .args(["cherry-pick", &z])
@@ -395,18 +396,41 @@ fn rebased_with_conflict_resolution_is_merged() {
     assert!(!out.status.success(), "expected a conflict");
     std::fs::write(repo.path().join("a.txt"), "main and branch\n").unwrap();
     repo.git(&["add", "a.txt"]);
-    let landed = git_at(
+    git_at(
         &mut repo,
         &["-c", "core.editor=true", "cherry-pick", "--continue"],
     );
 
     let (_, p) = load(&repo);
-    let lane_z = lane(&p, "feature/z");
-    assert_eq!(lane_z.status, BranchStatus::Merged);
-    assert_eq!(
-        lane_z.direct_merge_commit_sha.as_deref(),
-        Some(landed.as_str())
+    assert_eq!(lane(&p, "feature/z").status, BranchStatus::Active);
+}
+
+/// A squash the trunk applied after changing the same file elsewhere: the file's content
+/// differs from the branch's, but the patch is the same (`git patch-id`).
+#[test]
+fn squash_on_top_of_other_changes_to_the_same_file_is_merged() {
+    let mut repo = FixtureRepo::new();
+    let lines: String = (1..=30).map(|i| format!("line {i}\n")).collect();
+    repo.commit_file("f.txt", &lines, "init");
+    repo.branch("feature/w");
+    repo.commit_file(
+        "f.txt",
+        &lines.replace("line 25\n", "line 25 changed\n"),
+        "w change",
     );
+    repo.checkout("main");
+    repo.commit_file(
+        "f.txt",
+        &lines.replace("line 2\n", "line 2 on main\n"),
+        "main change",
+    );
+    git_at(&mut repo, &["merge", "--squash", "feature/w"]);
+    let squash = git_at(&mut repo, &["commit", "-m", "W"]);
+
+    let (_, p) = load(&repo);
+    let w = lane(&p, "feature/w");
+    assert_eq!(w.status, BranchStatus::Merged);
+    assert_eq!(w.direct_merge_commit_sha.as_deref(), Some(squash.as_str()));
 }
 
 /// With two trunks, a branch reached through `develop` and later through a release merge into
@@ -494,4 +518,97 @@ fn branch_with_work_after_its_merge_is_not_merged() {
     repo.merge_no_ff("feature", "Merge branch 'feature'");
     let (_, p) = load(&repo);
     assert_eq!(lane(&p, "feature").status, BranchStatus::Merged);
+}
+
+/// Cassandra's workflow: a fix is prepared on a ticket branch, the release branch is
+/// fast-forwarded onto it, and the ticket branch is also merged into the next ticket branch. The
+/// ticket's tip is then a commit merges recorded as another branch's tip *inside* the release
+/// branch; the release branch must keep its whole history, because merges recorded its own
+/// commits further down.
+#[test]
+fn fast_forwarded_ticket_branch_does_not_cut_a_release_branch() {
+    let mut repo = FixtureRepo::new();
+    repo.commit_file("a.txt", "1\n", "init");
+    repo.branch("cassandra-3.0");
+    repo.commit_file("r.txt", "1\n", "3.0 work 1");
+    repo.checkout("main");
+    repo.merge_no_ff("cassandra-3.0", "Merge branch 'cassandra-3.0' into main");
+    repo.checkout("cassandra-3.0");
+    repo.commit_file("r.txt", "2\n", "3.0 work 2");
+    // The ticket branch, fast-forwarded into the release branch.
+    repo.branch("14951-3.0");
+    repo.commit_file("r.txt", "3\n", "fix 14951");
+    repo.checkout("cassandra-3.0");
+    repo.git(&["merge", "--ff-only", "14951-3.0"]);
+    // ...and merged into the ticket branch for the next release line, both deleted later.
+    repo.checkout("main");
+    repo.branch("14951-trunk");
+    repo.merge_no_ff("14951-3.0", "Merge branch '14951-3.0' into 14951-trunk");
+    repo.checkout("main");
+    repo.merge_no_ff("14951-trunk", "Merge branch '14951-trunk' into main");
+    repo.delete_branch("14951-3.0");
+    repo.delete_branch("14951-trunk");
+    repo.checkout("cassandra-3.0");
+    repo.commit_file("r.txt", "4\n", "3.0 work 3");
+
+    let (_, p) = load(&repo);
+    let release = lane(&p, "cassandra-3.0");
+    assert_eq!(
+        summaries(&p, release),
+        ["3.0 work 1", "3.0 work 2", "fix 14951", "3.0 work 3"]
+    );
+    assert_eq!(parent_name(&p, release), Some("main"));
+}
+
+/// A downstream fork (DataStax's `cndb-*` branches off `cassandra-5.0`) with a longer run
+/// than the release branch it was taken from doesn't take the release branch's history: merges
+/// recorded that history as the release branch's.
+#[test]
+fn long_downstream_fork_does_not_take_the_release_branchs_history() {
+    let mut repo = FixtureRepo::new();
+    repo.commit_file("a.txt", "1\n", "init");
+    repo.branch("cassandra-5.0");
+    repo.commit_file("r.txt", "1\n", "5.0 work 1");
+    repo.checkout("main");
+    repo.merge_no_ff("cassandra-5.0", "Merge branch 'cassandra-5.0' into main");
+    repo.checkout("cassandra-5.0");
+    repo.commit_file("r.txt", "2\n", "5.0 work 2");
+    repo.branch("cndb-main");
+    for i in 0..6 {
+        repo.commit_file("c.txt", &format!("{i}\n"), &format!("cndb {i}"));
+    }
+    repo.checkout("cassandra-5.0");
+    repo.commit_file("r.txt", "3\n", "5.0 work 3");
+
+    let (_, p) = load(&repo);
+    let release = lane(&p, "cassandra-5.0");
+    assert_eq!(
+        summaries(&p, release),
+        ["5.0 work 1", "5.0 work 2", "5.0 work 3"]
+    );
+    assert_eq!(parent_name(&p, release), Some("main"));
+    let fork = lane(&p, "cndb-main");
+    assert_eq!(fork.commits.len(), 6);
+    assert_eq!(parent_name(&p, fork), Some("cassandra-5.0"));
+}
+
+/// A branch merged under another name (CMake's `release` is "release-4.5" in master's merges)
+/// keeps its history: the name merges recorded for its tip is an alias.
+#[test]
+fn branch_merged_under_another_name_keeps_its_history() {
+    let mut repo = FixtureRepo::new();
+    repo.commit_file("a.txt", "1\n", "init");
+    repo.branch("release");
+    repo.commit_file("r.txt", "1\n", "release 1");
+    repo.checkout("main");
+    repo.merge_no_ff("release", "Merge branch 'release-4.5'");
+    repo.checkout("release");
+    repo.commit_file("r.txt", "2\n", "release 2");
+    repo.checkout("main");
+    repo.merge_no_ff("release", "Merge branch 'release-4.5'");
+
+    let (_, p) = load(&repo);
+    let release = lane(&p, "release");
+    assert_eq!(summaries(&p, release), ["release 1", "release 2"]);
+    assert_eq!(release.status, BranchStatus::Merged);
 }

@@ -87,7 +87,7 @@ export function TrunkSettingsModal() {
             aria-label="Trunk branch patterns"
             spellCheck={false}
             autoComplete="off"
-            placeholder="main, master, develop, trunk, release/*"
+            placeholder="main, master, develop, trunk, release/*, *.x"
             className={cx(FIELD, "h-8 w-full font-mono text-[12px]")}
           />
           <ul aria-label="Parsed patterns" className="flex min-h-5 flex-wrap gap-1">

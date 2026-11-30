@@ -7,6 +7,9 @@ pub fn default_trunk_patterns() -> Vec<String> {
         "develop".to_string(),
         "trunk".to_string(),
         "release/*".to_string(),
+        // Maintenance lines: `1.x`, `v22.x`, `6.1.x`. Projects that build them by cherry-picking
+        // (Node.js) leave no merges that would tell a line from a proposal branch taken from it.
+        "*.x".to_string(),
     ]
 }
 
@@ -157,5 +160,8 @@ mod tests {
         assert!(glob_match("*/main/*", "origin/main/hotfix"));
         assert!(!glob_match("release/*/*", "release/v1"));
         assert!(!glob_match("main", "main-dev"));
+        assert!(glob_match("*.x", "v22.x"));
+        assert!(glob_match("*.x", "6.1.x"));
+        assert!(!glob_match("*.x", "v22.x-staging"));
     }
 }
